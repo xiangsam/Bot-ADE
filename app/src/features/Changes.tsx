@@ -15,6 +15,7 @@ import { IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Segmented } from "../ui/Segmented";
 import { Spinner } from "../ui/Status";
+import { glass } from "../ui/glass";
 import { tint } from "../ui/theme";
 import { TopFade } from "../ui/TopFade";
 import { PaneResizer, shownPaneWidth } from "../ui/PaneResizer";
@@ -295,7 +296,7 @@ export function ChangesPanel(props: { id: string }) {
     <View
       role="region"
       accessibilityLabel="Changes"
-      class="h-full bg-background"
+      class={`h-full ${glass() ? "pt-[52px]" : ""} bg-background`}
       style={{ width: shownPaneWidth("changes") }}
     >
       <PaneResizer pane="changes" label="Changes width" />

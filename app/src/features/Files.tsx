@@ -15,6 +15,7 @@ import { Button, IconButton } from "../ui/Button";
 import { PickIcon, type PickItem } from "../ui/PickMenu";
 import { Icon } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
+import { glass } from "../ui/glass";
 import { tint } from "../ui/theme";
 import { TopFade } from "../ui/TopFade";
 import { PaneResizer, shownPaneWidth } from "../ui/PaneResizer";
@@ -227,7 +228,7 @@ export function FilesPanel(props: { id: string }) {
     <View
       role="region"
       accessibilityLabel="Files"
-      class="h-full bg-background"
+      class={`h-full ${glass() ? "pt-[52px]" : ""} bg-background`}
       style={{ width: shownPaneWidth("files") }}
     >
       <PaneResizer pane="files" label="Files width" />

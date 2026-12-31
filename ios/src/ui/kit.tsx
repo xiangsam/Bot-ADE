@@ -7,18 +7,19 @@ import { tapChoice } from "../platform/haptics";
 import { pressClass } from "./motion";
 import { tint, type ColorRole } from "./theme";
 import { type } from "./type";
+import { discStyle, glass } from "./glass";
 
 /** The top of a page, under the status bar: back, a title (and a line under it), actions. No line
  * ends it: what scrolls beneath fades out (ui/Fade.tsx). */
-export function Header(props: { title: string; subtitle?: JSX.Element; onBack?: () => void; backLabel?: string; left?: JSX.Element; right?: JSX.Element }) {
+export function Header(props: { title: string; subtitle?: JSX.Element; onBack?: () => void; backLabel?: string; left?: JSX.Element; right?: JSX.Element; over?: boolean }) {
   return (
-    <View class="bg-background pt-[env(safe-area-inset-top)]">
-      <View class="min-h-[52px] flex-row items-center gap-1 px-2">
+    <View class={`${props.over && glass() ? "" : "bg-background"} pt-[env(safe-area-inset-top)]`}>
+      <View class={`min-h-[52px] flex-row items-center ${glass() ? "gap-3 px-4" : "gap-1 px-2"}`}>
         {props.left}
         <If when={props.onBack}>
-          <IconButton icon="chevron-left" label={props.backLabel ?? "Back"} onPress={() => props.onBack?.()} />
+          <IconButton glass icon="chevron-left" label={props.backLabel ?? "Back"} onPress={() => props.onBack?.()} />
         </If>
-        <View class={`min-w-0 flex-1 ${props.onBack || props.left ? "" : "pl-3"}`}>
+        <View class={`min-w-0 flex-1 ${props.onBack || props.left || glass() ? "" : "pl-3"}`}>
           <Text role="header" class={`${type.headline} text-foreground`} style={{ numberOfLines: 1 }}>
             {props.title}
           </Text>
@@ -30,16 +31,19 @@ export function Header(props: { title: string; subtitle?: JSX.Element; onBack?: 
   );
 }
 
-export function IconButton(props: { icon: IconName; label: string; onPress: () => void; tone?: ColorRole; disabled?: boolean }) {
+/** `glass`: it floats over a page, by itself; in the glass style it is then a disc of it. */
+export function IconButton(props: { icon: IconName; label: string; onPress: () => void; tone?: ColorRole; disabled?: boolean; glass?: boolean }) {
+  const disc = () => !!props.glass && glass();
   return (
     <View
       role="button"
       accessibilityLabel={props.label}
       accessibilityState={{ disabled: !!props.disabled }}
       onPress={() => !props.disabled && props.onPress()}
-      class={`h-[44px] w-[44px] items-center justify-center rounded-full ${props.disabled ? "opacity-40" : "hover:bg-hover active:bg-pressed"}`}
+      class={`h-[44px] w-[44px] items-center justify-center rounded-full ${props.disabled ? "opacity-40" : disc() ? "" : "hover:bg-hover active:bg-pressed"}`}
+      style={disc() ? discStyle() : undefined}
     >
-      <Icon name={props.icon} size={22} tint={tint(props.tone ?? "primary")} />
+      <Icon name={props.icon} size={22} tint={tint(props.tone ?? (glass() ? "foreground" : "primary"))} />
     </View>
   );
 }

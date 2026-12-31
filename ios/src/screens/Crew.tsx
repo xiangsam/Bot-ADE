@@ -14,6 +14,7 @@ import { Empty } from "../ui/parts";
 import { AgentRow, Cue, Heading, MoreRow, Row, RowMenu, ThreadMark } from "../ui/Row";
 import { tint } from "../ui/theme";
 import { type } from "../ui/type";
+import { discStyle, glass } from "../ui/glass";
 
 const crewWord = (id: string) => (agentOf(id)?.role === "bot" ? "Workers" : "Swarm");
 
@@ -121,7 +122,7 @@ export function CrewStrip(props: { id: string; onPress: () => void }) {
   const line = () => crewLine(crewGroups(props.id));
   return (
     <If when={line()}>
-      <View role="button" accessibilityLabel={`${crewWord(props.id)}: ${[line()?.needs, line()?.rest].filter(Boolean).join(" · ")}`} onPress={() => props.onPress()} class="mx-2 min-h-[44px] flex-row items-center gap-2 rounded-[10px] px-3 hover:bg-hover active:bg-pressed">
+      <View role="button" accessibilityLabel={`${crewWord(props.id)}: ${[line()?.needs, line()?.rest].filter(Boolean).join(" · ")}`} onPress={() => props.onPress()} class={`min-h-[44px] flex-row items-center gap-2 ${glass() ? "mx-4 mt-1 rounded-full px-4" : "mx-2 rounded-[10px] px-3 hover:bg-hover active:bg-pressed"}`} style={discStyle()}>
         <Icon name="flow" size={16} tint={tint("muted-foreground")} />
         <Text class={`${type.second} min-w-0 flex-1 text-muted-foreground`} style={{ numberOfLines: 1 }}>
           <If when={line()?.needs}>

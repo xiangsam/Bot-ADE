@@ -5,14 +5,14 @@
 // at the list's top finds any of them. Pull to refresh fetches everything again, or reconnects at
 // once while offline. A Mac that is connected says nothing; one that isn't has a banner. With several
 // Macs, a row says which it is on. On a wide window it is the list beside the open page (App.tsx).
-import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
 import { AlertDialog, MenuButton, type MenuButtonItem } from "nsh/base";
 import { crewLine, LIST_SECTIONS, projectName } from "../lib/crew";
 import { bare, firstLine, listTime } from "../lib/format";
 import { macOf } from "../lib/ids";
 import { DEVICE } from "../platform/device";
 import { agentFilter, agentFilters, agentKey, agentOf, agentsAsk, agentSections, allAway, anyOnline, away, createThread, crewGroups, crewHome, dialing, flock, generals, heardAll, listed, macAway, machineName, macName, macs, onlineMacs, ownAgents, reconnect, refreshing, searchAll, setAgentFilter, several, shepherdNeeds, threadRows, waitingList, toast, workerCount, type Mac, type ThreadRow, threadPlace } from "../store";
-import { TopFade } from "../ui/Fade";
+import { TopFade, Under } from "../ui/Fade";
 import { Falls, Icon, ShepherdAvatar } from "../ui/Icon";
 import type { Mood, Sprinkle } from "../ui/shepherd";
 import { listHidden, wide } from "../ui/layout";
@@ -26,6 +26,7 @@ import { Segmented } from "../ui/Segmented";
 import { asksYou, says } from "../lib/stands";
 import { tint } from "../ui/theme";
 import { type } from "../ui/type";
+import { discStyle, glass, headerLeast, pane, PANE_GAP } from "../ui/glass";
 
 export type Nav = { chat(id: string): void; newAgent(): void; settings(): void; /** All that waits for the user. */ waiting(): void; /** The chat beside the list. */ selected?(): string | undefined; /** The page that shows. */ page(): string };
 
@@ -412,8 +413,8 @@ function Face(props: { nav: Nav; /** A holiday's hello: this falls past the page
     return f().working ? `${f().working} working` : f().needs ? "" : heardAll() ? (wordsNow() ? `${wordsNow()} · all quiet` : "All quiet") : "Connecting…";
   };
   return (
-    <View class="bg-background pt-[env(safe-area-inset-top)]">
-      <View class="min-h-[52px] flex-row items-center gap-3 pl-4 pr-2 pt-1">
+    <View class={glass() ? "" : "bg-background"} style={{ paddingTop: safeArea().top - (pane() ? PANE_GAP : 0) }}>
+      <View class={`min-h-[52px] flex-row items-center gap-3 pl-4 pt-1 ${glass() ? "pr-4" : "pr-2"}`}>
         <View onPress={pat} accessible={up().length > 0} accessibilityLabel={up().length ? `Connected to ${listed(up().map(macName), 30)}` : undefined}>
           <ShepherdAvatar size={44} brief mood={face()} wear={wearNow()} quiet={allAway()} />
           <If when={hearts()}>
@@ -433,15 +434,19 @@ function Face(props: { nav: Nav; /** A holiday's hello: this falls past the page
             {line()}
           </Text>
         </View>
+        {/* (On the iPad's pane no glass of their own: it is glass itself.) */}
+        <View class="flex-row items-center rounded-full" style={pane() ? undefined : discStyle()}>
         <IconButton icon="gear" label="Settings" onPress={() => props.nav.settings()} />
         <If when={side() === "agents"} else={<IconButton icon="compose" label="New Thread" onPress={() => void askNewThread(props.nav)} disabled={!anyOnline()} />}>
           <IconButton icon="compose" label="New Agent" onPress={() => props.nav.newAgent()} disabled={!anyOnline()} />
         </If>
+        </View>
       </View>
       {/* (A search goes through both sides: nothing to choose between.) */}
       <If when={!query().trim()}>
       <View class="px-4 pt-2">
         <Segmented
+          floats={!pane()}
           label="Threads or agents"
           value={side()}
           onChange={(v) => choose(props.nav, v)}
@@ -460,11 +465,21 @@ function Face(props: { nav: Nav; /** A holiday's hello: this falls past the page
 export function Home(props: { nav: Nav }) {
   followOpen(props.nav);
   const falling = signal<Sprinkle | undefined>(undefined);
+  const floats = () => glass() && !pane();
+  const head = signal(untracked(headerLeast));
   return (
-    <View class="flex-1 bg-background">
-      <Face nav={props.nav} onFalls={(k) => falling.set(k)} />
-      <TopFade />
-      <Scroll class="flex-1" contentClass="pb-[env(safe-area-inset-bottom)] pt-4" keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" refreshing={refreshing()} onRefresh={() => reconnect()}>
+    <View class={pane() ? "flex-1" : "flex-1 bg-background"}>
+      {/* (In glass the page runs on under its head, which floats; on the iPad's pane it fades out there.) */}
+      <View class={floats() ? "absolute left-0 right-0 top-0 z-20" : ""} style={{ pointerEvents: "box-none" }} onLayout={(e) => head.set(Math.round(e.bounds.size.height))}>
+        <If when={floats()}>
+          <Under at="top" height={head() + 24} />
+        </If>
+        <Face nav={props.nav} onFalls={(k) => falling.set(k)} />
+      </View>
+      <If when={!glass()}>
+        <TopFade />
+      </If>
+      <Scroll class="flex-1" contentInset={{ top: floats() ? head() : 0 }} scrollbarInset={{ top: floats() ? head() : 0 }} fadingEdgeLength={pane() ? { start: 20 } : undefined} contentClass="pb-[env(safe-area-inset-bottom)] pt-4" keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" refreshing={refreshing()} onRefresh={() => reconnect()}>
         <LinkBanners />
         <If when={!query().trim()}>
           <NeedsYou nav={props.nav} />

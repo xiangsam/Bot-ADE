@@ -21,6 +21,7 @@ import { Presence } from "../ui/Presence";
 import { PaneResizer, shownPaneWidth } from "../ui/PaneResizer";
 import { Segmented } from "../ui/Segmented";
 import { Spinner, StatusDot } from "../ui/Status";
+import { glass } from "../ui/glass";
 import { tint } from "../ui/theme";
 import { TopFade } from "../ui/TopFade";
 import { tip } from "../ui/Tip";
@@ -301,7 +302,7 @@ export function SwarmPanel(props: { swarm: Swarm }) {
   return (
     <View
       accessibilityLabel="Swarm"
-      class="h-full bg-background"
+      class={`h-full ${glass() ? "pt-[52px]" : ""} bg-background`}
       style={{ width: shownPaneWidth("swarm") }}
     >
       <PaneResizer pane="swarm" label="Swarm width" />

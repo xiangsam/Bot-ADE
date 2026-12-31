@@ -24,6 +24,7 @@ import {
 import { Button } from "../ui/Button";
 import { Icon, ProviderGlyph } from "../ui/Icon";
 import { Segmented } from "../ui/Segmented";
+import { dialogSurface } from "../ui/glass";
 import { tint } from "../ui/theme";
 
 const label = (provider: string) => PROVIDER_LABEL[provider as keyof typeof PROVIDER_LABEL] ?? "Agent";
@@ -174,7 +175,7 @@ export function ArchiveDialog() {
       animation="fade"
       backdropClass="bg-transparent"
       style={{ maxHeight: Math.max(320, (windowState()?.contentBounds.size.height ?? 820) - 32) }}
-      class="m-auto w-[580px] max-w-full gap-3 overflow-hidden rounded-[14px] border border-border bg-popover p-4 shadow-2xl"
+      class={`m-auto w-[580px] max-w-full gap-3 overflow-hidden p-4 ${dialogSurface()}`}
     >
       <View class="flex-row items-center gap-2">
         <Text role="header" class="flex-1 text-[15px] font-semibold text-foreground">

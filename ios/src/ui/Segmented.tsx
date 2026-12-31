@@ -4,15 +4,16 @@ import { Text, View } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { tapChoice } from "../platform/haptics";
 import { Dot } from "./parts";
+import { glass } from "./glass";
 import { type } from "./type";
 
-export function Segmented<T extends string>(props: { options: readonly { value: T; label: string; asks?: boolean }[]; value: T; onChange: (value: T) => void; label: string }) {
+export function Segmented<T extends string>(props: { options: readonly { value: T; label: string; asks?: boolean }[]; value: T; onChange: (value: T) => void; label: string; floats?: boolean }) {
   return (
     <Tabs
       orientation="horizontal"
       accessibilityLabel={props.label}
-      class="min-h-[44px] flex-row items-stretch rounded-[14px] bg-selection p-[4px]"
-      indicatorClass="inset-y-[4px] rounded-[10px] border border-border bg-thumb shadow-sm transition-all duration-[240ms] ease-out dark:border-transparent motion-reduce:transition-none"
+      class={`min-h-[44px] flex-row items-stretch p-[4px] ${glass() ? (props.floats ? "rounded-full glass backdrop-blur-xl" : "rounded-full bg-selection") : "rounded-[14px] bg-selection"}`}
+      indicatorClass={`inset-y-[4px] transition-all duration-[240ms] ease-out motion-reduce:transition-none ${glass() ? (props.floats ? "rounded-full bg-selection" : "rounded-full bg-thumb shadow-sm") : "rounded-[10px] border border-border bg-thumb shadow-sm dark:border-transparent"}`}
     >
       <Each of={props.options} key={(o) => o.value}>
         {(o) => (

@@ -42,6 +42,7 @@ import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
 import { WHEEL_LINE, dur, glides, reduced, settle } from "../ui/motion";
 import { Spinner, StatusMark } from "../ui/Status";
 import { TodoChecklist } from "./Todos";
+import { BAR, discStyle, glass, overMaterial } from "../ui/glass";
 import { tint } from "../ui/theme";
 import { markdownClasses, quietMarkdown } from "../ui/markdown";
 import { tip } from "../ui/Tip";
@@ -2195,7 +2196,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
     // Its own scroll, which doesn't count as the user's.
     stepping = Date.now() + 800;
     letGo();
-    list?.scrollToIndex({ index, animated: glides(untracked(firstSeen), index), viewPosition: 0.1 });
+    list?.scrollToIndex({ index, animated: glides(untracked(firstSeen), index), viewPosition: 0.1, viewOffset: top() });
   };
   keymap.bind(
     {
@@ -2232,6 +2233,8 @@ export function ChatView(props: { agentId: string; inset?: number }) {
       toIndex(index);
     }, 50);
   });
+  /** How much of the list lies under the toolbar: it floats, in glass. (Find stands between them.) */
+  const top = () => (glass() && !isFindOpen() ? BAR : 0);
   // Find: matches follow the items and the query; the current one is scrolled to and tinted.
   const matches = computed(() => (isFindOpen() ? findMatches(items(), findText()) : []));
   const turnOpen = computed(() => (agent()?.role === "bot" ? (agentState() === "working" || agentState() === "starting") && inTurn(props.agentId) : agentState() === "working" || agentState() === "starting"));
@@ -2250,7 +2253,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
     const it = items()[m[i].index];
     if (it?.kind === "tool" && m[i].start === undefined && !untracked(expanded)[it.id] && !it.title.toLowerCase().includes(findText().trim().toLowerCase())) toggle(it.id);
     letGo();
-    list?.scrollToIndex({ index: m[i].index, animated: glides(untracked(firstSeen), m[i].index), viewPosition: 0.3 });
+    list?.scrollToIndex({ index: m[i].index, animated: glides(untracked(firstSeen), m[i].index), viewPosition: 0.3, viewOffset: top() });
   };
   // A new query starts from the latest match, as chats are read from the end.
   let lastQuery = "";
@@ -2297,9 +2300,10 @@ export function ChatView(props: { agentId: string; inset?: number }) {
     // (The wheel or the touchpad over the chat is the user's scroll: the end held since opening lets go.)
     <View class="flex-1" onLayout={(e) => width.set(e.bounds.size.width)} onWheel={letGo}>
       <If when={isFindOpen()}>
+        <View style={{ height: glass() ? BAR : 0 }} />
         <FindBar count={matches().length} current={current()} agentId={props.agentId} />
       </If>
-      <TopFade />
+      <TopFade under={top()} />
       <List wheelLineHeight={WHEEL_LINE}
         ref={(r: ListRef) => {
           list = r;
@@ -2316,7 +2320,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
         }}
         testID="chat-list"
         // The scroll bar ends above the composer: the ground under it (see AgentView) would cut it.
-        scrollbarInset={{ bottom: props.inset ?? 0 }}
+        scrollbarInset={{ top: top(), bottom: props.inset ?? 0 }}
         each={listed()}
         keyExtractor={(it) => it.id}
         estimatedItemSize={56}
@@ -2362,7 +2366,7 @@ export function ChatView(props: { agentId: string; inset?: number }) {
         // At the end it follows what comes in; not while a row the user opened or closed settles.
         maintainVisibleContentPosition={reshaping() || restoring() ? {} : { autoscrollToBottomThreshold: 120, animated: true }}
         class="flex-1"
-        contentClass="pt-4 pb-6"
+        contentStyle={{ paddingTop: 16 + top(), paddingBottom: 24 }}
         empty={
           <If when={!chatLoading(props.agentId)} else={
             <View class="flex-1 items-center justify-center pt-24" accessibilityLabel="Loading the conversation">
@@ -2532,8 +2536,9 @@ function JumpToLatest(props: { onPress: () => void; missed: boolean }) {
       accessibilityLabel={props.missed ? "Jump to latest, new messages" : "Jump to latest"}
       tooltip={tip("Jump to Latest (⌘↓)")}
       onPress={props.onPress}
-      class="h-[28px] w-[28px] items-center justify-center rounded-full border border-border bg-popover-glass shadow-md transition-colors duration-150 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring"
-      macos={{ backdrop: { material: "popover", blending: "withinWindow" } }}
+      class={`h-[28px] w-[28px] items-center justify-center rounded-full ${glass() ? "" : "border border-border bg-popover-glass shadow-md"} transition-colors duration-150 hover:bg-hover active:bg-pressed focus-visible:outline-2 focus-visible:outline-ring`}
+      style={discStyle()}
+      macos={overMaterial()}
     >
       <Icon name="arrow-down" size={13} weight={1.8} tint={tint("foreground")} />
       <If when={props.missed}>

@@ -1,6 +1,7 @@
 import { cleanup, computed, effect, Scroll, signal, Text, View, type MouseEvent, type ScrollRef } from "nsh";
 import { WHEEL_LINE } from "../ui/motion";
 import type { UserMark } from "../store";
+import { menuSurface, overMaterial } from "../ui/glass";
 import { Presence } from "../ui/Presence";
 
 /** At most this many ticks: a long conversation shows the ones around the message in view. */
@@ -118,7 +119,7 @@ export function MessageRuler(props: { marks: readonly UserMark[]; current: numbe
           </Each>
         </View>
         <Presence when={open()} rise={0}>
-          <View class="w-[300px] rounded-[12px] border border-border bg-popover-glass p-1 shadow-xl" macos={{ backdrop: { material: "popover", blending: "withinWindow" } }}>
+          <View class={`w-[300px] p-1 ${menuSurface()}`} macos={overMaterial()}>
             <Scroll wheelLineHeight={WHEEL_LINE} ref={(r: ScrollRef) => void (scroll = r)} style={{ maxHeight: ROW * ROWS }} onScroll={(e) => void (top = e.offset.y)}>
               <Each of={props.marks} key={(m) => m.id}>
                 {(m, i) => {

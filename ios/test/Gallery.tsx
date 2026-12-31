@@ -6,8 +6,8 @@ import { installFakeMac } from "./fake-mac";
 
 installFakeMac({ paired: true, crowded: true });
 
-void Promise.all([import("../src/ui/kit"), import("../src/ui/parts"), import("../src/ui/Row"), import("../src/ui/Segmented"), import("../src/ui/type"), import("../src/ui/Icon"), import("../src/ui/Pick"), import("../src/screens/PromptCard"), import("../src/store"), import("../src/ui/theme"), import("../src/ui/Decision"), import("../src/ui/Choice"), import("../src/ui/News")]).then(
-  ([kit, parts, row, { Segmented }, { type }, { Icon, ShepherdAvatar }, { PickList }, ask, store, { tint }, { Decision }, { Choice, AsksLine }, { NewsHead, NewLine }]) => {
+void Promise.all([import("../src/ui/kit"), import("../src/ui/parts"), import("../src/ui/Row"), import("../src/ui/Segmented"), import("../src/ui/type"), import("../src/ui/Icon"), import("../src/ui/Pick"), import("../src/screens/PromptCard"), import("../src/store"), import("../src/ui/theme"), import("../src/ui/Decision"), import("../src/ui/Choice"), import("../src/ui/News"), import("../src/ui/glass")]).then(
+  ([kit, parts, row, { Segmented }, { type }, { Icon, ShepherdAvatar }, { PickList }, ask, store, { tint }, { Decision }, { Choice, AsksLine }, { NewsHead, NewLine }, { glass, setLook }]) => {
     const { Button, Section, NavRow, SwitchRow, InfoRow, ActionRow, Header } = kit;
     const { Banner, Bubble, Dot, Empty, SearchField, SmallButton, TextButton, Waiting } = parts;
     const none = () => {};
@@ -152,7 +152,7 @@ void Promise.all([import("../src/ui/kit"), import("../src/ui/parts"), import("..
     void store.boot();
     mount(() => (
       <View class="flex-1 bg-background">
-        <Header title="Gallery" subtitle={<Text class={`${type.note} text-muted-foreground`}>{`Page ${page() + 1} of ${pages.length}`}</Text>} right={<kit.IconButton icon="chevron-right" label="Next Page" onPress={() => page.set((page() + 1) % pages.length)} />} />
+        <Header left={<TextButton label={glass() ? "Standard" : "Glass"} onPress={() => setLook(glass() ? "standard" : "glass")} />} title="Gallery" subtitle={<Text class={`${type.note} text-muted-foreground`}>{`Page ${page() + 1} of ${pages.length}`}</Text>} right={<kit.IconButton icon="chevron-right" label="Next Page" onPress={() => page.set((page() + 1) % pages.length)} />} />
         <Scroll class="flex-1" contentClass="pb-10">
           {/* (The rows and questions are the fake Mac's agents': once it has said who they are.) */}
           <If when={agents().length}>

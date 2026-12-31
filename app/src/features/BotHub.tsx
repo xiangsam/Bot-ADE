@@ -40,6 +40,7 @@ import {
 import { Button, IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { PickDown } from "../ui/PickMenu";
+import { dialogSurface } from "../ui/glass";
 import { tint } from "../ui/theme";
 import { Toggle } from "../ui/Toggle";
 
@@ -411,7 +412,7 @@ export function DreamSheet() {
       accessibilityLabel={tr("Dream Time")}
       animation="fade"
       backdropClass="bg-transparent"
-      class="mx-auto mt-[12%] w-[360px] max-w-full gap-3 rounded-[14px] border border-border bg-popover p-4 shadow-2xl"
+      class={`mx-auto mt-[12%] w-[360px] max-w-full gap-3 p-4 ${dialogSurface()}`}
     >
       <If when={e()}>
         <Text role="header" class="text-[15px] font-semibold text-foreground">
@@ -497,7 +498,7 @@ export function RoutineSheet() {
       accessibilityLabel={name()}
       animation="fade"
       backdropClass="bg-transparent"
-      class="mx-auto mt-[12%] w-[460px] max-w-full gap-3 rounded-[14px] border border-border bg-popover p-4 shadow-2xl"
+      class={`mx-auto mt-[12%] w-[460px] max-w-full gap-3 p-4 ${dialogSurface()}`}
     >
       <If when={e()}>
         <Text role="header" class="text-[15px] font-semibold text-foreground">

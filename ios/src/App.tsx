@@ -18,6 +18,7 @@ import { Divider } from "./ui/Divider";
 import { crewFits, hideList, hidePane, listBeside, listHidden, listWidth, restoreLayout, wide } from "./ui/layout";
 import { Dot, Empty, SmallButton, Waiting as Loading } from "./ui/parts";
 import { type } from "./ui/type";
+import { glass, PANE_GAP, restoreLook, toastSurface } from "./ui/glass";
 
 type Route = "home" | "settings" | "pair" | `chat:${string}` | `crew:${string}` | `mac:${string}` | "waiting";
 
@@ -144,8 +145,11 @@ function Main() {
     <View class="flex-1">
       <View class="flex-1 flex-row">
         <If when={listBeside()}>
-          <View accessibilityLabel="Agents and threads" class="border-r border-line" style={{ width: listWidth() }}>
-            <Home nav={nav} />
+          {/* (In glass a pane that floats on the page.) */}
+          <View accessibilityLabel="Agents and threads" class={glass() ? "" : "border-r border-line"} style={{ width: listWidth(), ...(glass() ? { padding: PANE_GAP, paddingRight: 0 } : {}) }}>
+            <View class={glass() ? "flex-1 overflow-hidden rounded-[28px] bg-sidebar glass backdrop-blur-xl" : "flex-1"}>
+              <Home nav={nav} />
+            </View>
           </View>
         </If>
         <NavStack state={stack} class="min-w-0 flex-1">
@@ -202,6 +206,7 @@ function Main() {
 
 export function App() {
   void restoreAppearance();
+  void restoreLook();
   void restoreGreetings();
   void restoreLayout();
   void boot();
@@ -225,7 +230,7 @@ export function App() {
         <View class="h-[52px]" />
         <Each of={toasts()} key={(t) => t.id}>
           {(t) => (
-            <View accessibilityLiveRegion="polite" class="min-h-[44px] max-w-[360px] flex-row items-center gap-3 rounded-[14px] border border-border bg-card px-4 py-2 shadow-md">
+            <View accessibilityLiveRegion="polite" class={`min-h-[44px] max-w-[360px] flex-row items-center gap-3 ${toastSurface()} px-4 py-2`}>
               <If when={t().tone === "error"}>
                 <Dot tone="error" />
               </If>

@@ -12,6 +12,7 @@ import { IconButton } from "../ui/Button";
 import { PickIcon, type PickItem } from "../ui/PickMenu";
 import { Icon, moodOf, ShepherdAvatar } from "../ui/Icon";
 import { Spinner } from "../ui/Status";
+import { BAR, barSurface, glass } from "../ui/glass";
 import { tint } from "../ui/theme";
 import { ChangesPanel } from "./Changes";
 import { FilesPanel } from "./Files";
@@ -85,7 +86,7 @@ function Toolbar(props: { id: string }) {
   return (
     <View
       desktop={{ windowDrag: true }}
-      class={`h-[52px] flex-row items-center gap-1 bg-background pr-3 ${!isSidebarShown() ? "pl-[84px]" : "pl-4"}`}
+      class={`${glass() ? "absolute left-0 right-0 top-0 z-30" : "bg-background"} h-[52px] flex-row items-center gap-1 pr-3 ${!isSidebarShown() ? "pl-[84px]" : "pl-4"}`}
     >
       <If when={!isSidebarShown()}>
         <IconButton icon="sidebar" label="Show Sidebar" shortcut={keyLabel("sidebar")} tone="muted" onPress={toggleSidebar} />
@@ -162,6 +163,7 @@ function Toolbar(props: { id: string }) {
         </If>
       </View>
       <View class="flex-1" />
+      <View class={`flex-row items-center ${barSurface()}`}>
       {/* No Interrupt here: in the chat the running strip's Stop does it, and in the terminal the
           CLI's own Esc or Ctrl+C (and Agent ▸ Interrupt). */}
       <If when={a()?.provider !== "shell"}>
@@ -221,6 +223,7 @@ function Toolbar(props: { id: string }) {
           onPress={() => toggleChanges()}
         />
       </If>
+      </View>
     </View>
   );
 }
@@ -286,6 +289,9 @@ function Body(props: { id: string }) {
       {/* Only a change of what shows makes it again: an agent's update must not (it remade the
           terminal, which reattached and repainted, as often as the agent changed). */}
       <If when={view() === "terminal"}>
+        <If when={glass()}>
+          <View style={{ height: BAR }} />
+        </If>
         <TerminalPane agentId={props.id} />
         <Toasts strip />
       </If>
@@ -380,7 +386,7 @@ function ChatBody(props: { id: string; shown: boolean }) {
       <View class="absolute bottom-0 left-0 right-0" style={{ pointerEvents: "box-none" }} onLayout={(e) => dock.set(Math.round(e.bounds.size.height))}>
       {/* Under the composer the chat doesn't show: the window's ground from its lower half (its bottom
           corners too) to the edge; only past its top does the chat run on. */}
-      <View class="absolute bottom-0 left-0 right-0 h-[40px] bg-background" style={{ pointerEvents: "none" }} />
+      <View class={`absolute bottom-0 left-0 right-0 ${glass() ? "h-[56px] bg-linear-to-t from-background from-30% to-background/0" : "h-[40px] bg-background"}`} style={{ pointerEvents: "none" }} />
       <View class={`${COLUMN()} relative gap-2.5 pb-4 pt-1`} style={{ pointerEvents: "box-none" }}>
         {/* Toasts over the composer, centred on it, while this chat shows. */}
         <If when={props.shown}>

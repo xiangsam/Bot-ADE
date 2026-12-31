@@ -80,6 +80,7 @@ import { Icon, moodOf, ProviderGlyph, ShepherdAvatar } from "../ui/Icon";
 import { WHEEL_LINE, dur, reduced, settle } from "../ui/motion";
 import { asksUser, isBusy, statusOf } from "../lib/status";
 import { Spinner, StatusMark } from "../ui/Status";
+import { glass } from "../ui/glass";
 import { tint } from "../ui/theme";
 import { tip } from "../ui/Tip";
 
@@ -888,9 +889,11 @@ export function Sidebar() {
     );
   });
   return (
-    <View class="h-full border-r border-sidebar-border bg-sidebar" style={{ width: sidebarWidth() }} macos={{ backdrop: { material: "sidebar", blending: "behindWindow" } }}>
+    // (In glass a pane that floats on the page, clear of the window's edges, with the desktop's colours in it.)
+    <View class={glass() ? "h-full bg-background p-[8px] pr-0" : "h-full"} style={{ width: sidebarWidth() }}>
+    <View class={glass() ? "flex-1 overflow-hidden rounded-[18px] border border-sidebar-border bg-sidebar shadow-md" : "flex-1 border-r border-sidebar-border bg-sidebar"} macos={{ backdrop: { material: "sidebar", blending: "behindWindow" } }}>
       {/* The title bar's row: the window's buttons, then the sidebar's own tools; it drags the window. */}
-      <View class="h-[52px] flex-row items-center gap-0.5 pl-[84px] pr-3" desktop={{ windowDrag: true }}>
+      <View class={`${glass() ? "h-[44px] pl-[76px] pr-2" : "h-[52px] pl-[84px] pr-3"} flex-row items-center gap-0.5`} desktop={{ windowDrag: true }}>
         <IconButton icon="sidebar" label="Hide Sidebar" shortcut={keyLabel("sidebar")} tone="muted" onPress={toggleSidebar} />
         <IconButton icon="search" label="Search" shortcut={keyLabel("palette")} tone="muted" onPress={() => setPaletteOpen(true)} />
         <View class="flex-1" />
@@ -956,6 +959,7 @@ export function Sidebar() {
         <WorktreesSection />
       </Scroll>
       <Footer />
+    </View>
     </View>
   );
 }

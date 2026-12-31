@@ -2,6 +2,7 @@
 import { Text, View } from "nsh";
 import { HoverCard } from "nsh/base";
 import type { Usage } from "../lib/core";
+import { menuMaterial, menuSurface } from "./glass";
 import { tokens, usageText } from "../lib/format";
 import { wakeText } from "../lib/when";
 
@@ -65,8 +66,8 @@ export function ContextMeter(props: { usage: Usage }) {
       align="end"
       offset={8}
       openDelay={250}
-      popupClass="w-[264px] rounded-[12px] border border-border bg-popover-glass shadow-xl"
-      popupMacos={{ backdrop: { material: "popover", blending: "behindWindow" } }}
+      popupClass={`w-[264px] ${menuSurface()}`}
+      popupMacos={menuMaterial()}
       popupStartingClass="opacity-0 translate-y-1"
       popupEndingClass="opacity-0"
       trigger={

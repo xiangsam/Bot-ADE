@@ -10,6 +10,7 @@ import { Button } from "../ui/Button";
 import { Group, Row } from "../ui/Form";
 import { Toggle } from "../ui/Toggle";
 import { CodeText } from "./Machines";
+import { dialogSurface } from "../ui/glass";
 import { countdownText, phoneDotClass, phoneSeenText } from "./Phone";
 
 const FIELD = "h-[24px] rounded-[6px] border border-input bg-field px-2 text-[12px] text-foreground focus:outline-2 focus:outline-ring";
@@ -183,7 +184,7 @@ function PairMacSheet(props: { open: boolean; onClose: () => void }) {
       accessibilityLabel={tr("Pair a Mac")}
       animation="fade"
       backdropClass="bg-transparent"
-      class="m-auto w-[440px] max-w-full gap-4 rounded-[14px] border border-border bg-popover p-5 shadow-2xl"
+      class={`m-auto w-[440px] max-w-full gap-4 p-5 ${dialogSurface()}`}
     >
       <View class="gap-1">
         <Text role="header" class="text-[15px] font-semibold text-foreground">{tr("Pair a Mac")}</Text>

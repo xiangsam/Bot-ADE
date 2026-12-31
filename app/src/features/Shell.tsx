@@ -63,6 +63,7 @@ import { Button, IconButton, Kbd } from "../ui/Button";
 import { Icon, moodOf, ProviderGlyph, ShepherdAvatar, type IconName } from "../ui/Icon";
 import { HarnessHero } from "../ui/HarnessHero";
 import { WHEEL_LINE, dur, reduced, settle } from "../ui/motion";
+import { glass, overMaterial } from "../ui/glass";
 import { tint } from "../ui/theme";
 import { archiveAsks, confirmArchive, isInbox } from "./actions";
 import { modeIcon } from "../lib/modeicons";
@@ -638,10 +639,10 @@ export function CommandPalette() {
       accessibilityLabel="Command palette"
       animation="fade"
       backdropClass="bg-transparent"
-      class="mx-auto mt-[14%] w-[560px] max-w-full overflow-hidden rounded-[14px] border border-border bg-transparent shadow-2xl"
+      class={`mx-auto mt-[14%] w-[560px] max-w-full overflow-hidden ${glass() ? "rounded-[22px] glass backdrop-blur-xl shadow-2xl" : "rounded-[14px] border border-border bg-transparent shadow-2xl"}`}
     >
       {/* Frosted like Spotlight: a material behind a translucent fill (a Dialog takes no macos props). */}
-      <View class="overflow-hidden rounded-[13px] bg-popover-glass" macos={{ backdrop: { material: "popover", blending: "withinWindow" } }}>
+      <View class={`overflow-hidden bg-popover-glass ${glass() ? "" : "rounded-[13px]"}`} macos={overMaterial()}>
         <Command
           items={items()}
           autoFocus
@@ -759,8 +760,8 @@ function ToastView(props: { id: number; title: string; tone: ToastTone; leaving?
     <View
       style={m.style}
       role="alert"
-      class="flex-row items-center gap-2.5 rounded-[10px] border border-border bg-popover-glass px-3.5 py-2.5 shadow-xl"
-      macos={{ backdrop: { material: "hudWindow", blending: "withinWindow" } }}
+      class={`flex-row items-center gap-2.5 px-3.5 py-2.5 ${glass() ? "rounded-[18px] glass backdrop-blur-xl shadow-lg" : "rounded-[10px] border border-border bg-popover-glass shadow-xl"}`}
+      macos={overMaterial("hudWindow")}
     >
       <Icon
         name={props.tone === "error" ? "warning" : props.tone === "hint" ? "clock" : "check"}

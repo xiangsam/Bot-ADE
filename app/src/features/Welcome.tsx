@@ -9,6 +9,7 @@ import { lastProvider } from "./NewMenu";
 import { installedClis, recentFolders, refreshWelcome, toast, type CliInstall } from "../store";
 import { Button } from "../ui/Button";
 import { Icon, ProviderGlyph } from "../ui/Icon";
+import { dialogSurface } from "../ui/glass";
 import { tint } from "../ui/theme";
 
 type CliId = CliInstall["id"];
@@ -105,7 +106,7 @@ export function InstallSheet() {
       accessibilityLabel={id() ? `Install ${PROVIDER_LABEL[id()!]}` : "Install"}
       animation="fade"
       backdropClass="bg-transparent"
-      class="mx-auto mt-[18%] w-[440px] max-w-full gap-3 rounded-[14px] border border-border bg-popover p-4 shadow-2xl"
+      class={`mx-auto mt-[18%] w-[440px] max-w-full gap-3 p-4 ${dialogSurface()}`}
     >
       <If when={id()}>
         <View class="flex-row items-center gap-2">

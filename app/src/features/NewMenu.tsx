@@ -40,6 +40,7 @@ import {
 } from "../store";
 import { PickDown, type PickItem } from "../ui/PickMenu";
 import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
+import { dialogSurface } from "../ui/glass";
 import { tint } from "../ui/theme";
 import { Button } from "../ui/Button";
 import { machineStateText } from "./Machines";
@@ -279,7 +280,7 @@ export function NewWorkspaceDialog() {
       accessibilityLabel="New workspace"
       animation="fade"
       backdropClass="bg-transparent"
-      class="m-auto w-[440px] max-w-full gap-5 rounded-[14px] border border-border bg-popover p-5 shadow-2xl"
+      class={`m-auto w-[440px] max-w-full gap-5 p-5 ${dialogSurface()}`}
     >
       <Text role="header" class="text-[15px] font-semibold text-foreground">
         New Workspace

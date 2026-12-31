@@ -70,6 +70,7 @@ import { WHEEL_LINE } from "../ui/motion";
 import { PaneResizer, shownPaneWidth } from "../ui/PaneResizer";
 import { Segmented } from "../ui/Segmented";
 import { Spinner, StatusMark } from "../ui/Status";
+import { glass } from "../ui/glass";
 import { tint } from "../ui/theme";
 import { TopFade } from "../ui/TopFade";
 import { tip } from "../ui/Tip";
@@ -98,7 +99,7 @@ export function WorkPane(props: { id: string }) {
   return (
     <View
       accessibilityLabel={tr("Work")}
-      class={`h-full bg-background ${isWorkOver() ? "min-w-0 flex-1" : ""}`}
+      class={`h-full ${glass() ? "pt-[52px]" : ""} bg-background ${isWorkOver() ? "min-w-0 flex-1" : ""}`}
       style={{ width: isWorkOver() ? undefined : shownPaneWidth("work") }}
     >
       <If when={!isWorkOver()}>

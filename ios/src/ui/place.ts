@@ -102,9 +102,10 @@ export function followPlace(o: {
     landing.set(to.row);
     clearTimeout(landed);
     landed = setTimeout(() => landing.set(undefined), LAND_MS);
+    // (Where it was left was measured from the list's top, whatever floats over it; else the row goes below that.)
     setTimeout(() => {
       const index = untracked(o.rows).indexOf(to.row);
-      if (!left && !latest.moved() && index >= 0) latest.list()?.scrollToIndex({ index, animated: false, viewOffset: -to.offset });
+      if (!left && !latest.moved() && index >= 0) latest.list()?.scrollToIndex({ index, animated: false, viewOffset: (to === saved?.at ? 0 : latest.room().top) - to.offset });
     }, 0);
   };
   const settle = async () => {

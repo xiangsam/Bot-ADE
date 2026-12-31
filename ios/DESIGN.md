@@ -79,6 +79,16 @@ Two weights: regular, and semibold for the one word that leads. Nothing is small
 
 A screen draws none of these itself. What is missing goes into `src/ui/` and the gallery first.
 
+## Liquid Glass (`src/ui/glass.ts`)
+
+A **Style** in Settings beside the appearance, from iOS 26: Standard, or Liquid Glass, in light and in dark. `glass.ts` has every surface that differs; Standard is as it was. The Mac has the same (`../app/DESIGN.md`).
+
+- **Glass is what floats:** a page's round buttons, Threads and Agents, the workers' line, the message field, choice sheets, notes, Latest. On an iPad the list is a pane 10 pt off the window's edges.
+- **Solid is what is read or answered:** replies, code, questions, approvals, forms, and the amber, red and blue notes: over a chat that runs on beneath, a see-through tint can't be read.
+- **One layer.** Nothing glass stands in glass, and no glass is tinted: colour means state.
+- **What scrolls runs on underneath,** blurred and paler (`Under`), nearly to the end of what floats: words that show through run into those on the glass.
+- **Behind it is not in sight.** A list counts what a header or the field hides as in its view. `createLatest(room)` takes the two heights and measures the rows, so nothing hidden counts as read, a waiting question keeps its line, and a jump lands below the header.
+
 ## How an agent stands
 
 One function says it, for every page, the card and the notifications: `src/lib/status.ts`, the same file as the Mac's. In this order: snoozed or ended, needs you, held by a usage limit, failed, starting, working, waiting on what it started itself, new reply, idle. A list never decides this on its own.

@@ -9,6 +9,7 @@ import { tokens } from "../lib/format";
 import { agents, select } from "../store";
 import { Button } from "../ui/Button";
 import { ProviderGlyph } from "../ui/Icon";
+import { dialogSurface } from "../ui/glass";
 import { modelLabel } from "../ui/Meter";
 
 const open = signal(false);
@@ -70,7 +71,7 @@ export function UsageSheet() {
       animation="fade"
       backdropClass="bg-transparent"
       style={{ maxHeight: Math.max(320, (windowState()?.contentBounds.size.height ?? 820) - 32) }}
-      class="mx-auto mt-[10%] w-[560px] max-w-full gap-3 overflow-hidden rounded-[14px] border border-border bg-popover p-4 shadow-2xl"
+      class={`mx-auto mt-[10%] w-[560px] max-w-full gap-3 overflow-hidden p-4 ${dialogSurface()}`}
     >
       <View class="gap-0.5">
         <Text role="header" class="text-[15px] font-semibold text-foreground">

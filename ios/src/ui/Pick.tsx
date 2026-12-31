@@ -10,6 +10,7 @@ import { wide } from "./layout";
 import { SearchField } from "./parts";
 import { tint } from "./theme";
 import { type } from "./type";
+import { popoverSurface, sheetSurface } from "./glass";
 
 const LONG = 12;
 
@@ -104,7 +105,7 @@ export function Pick(props: { title: string; label: string; button: JSX.Element;
           grabber
           grabberClass="h-[18px] items-center justify-center"
           grabberContent={<View class="h-[5px] w-[36px] rounded-full bg-border" />}
-          popupClass="max-h-[70%] rounded-t-[20px] bg-popover pb-[env(safe-area-inset-bottom)]"
+          popupClass={`max-h-[70%] ${sheetSurface()}`}
           backdropClass="bg-scrim"
         >
           <Text role="header" class={`${type.headline} px-5 pb-2 text-foreground`}>{props.title}</Text>
@@ -118,7 +119,7 @@ export function Pick(props: { title: string; label: string; button: JSX.Element;
         placement="top"
         align="start"
         offset={8}
-        popupClass="max-h-[460px] w-[320px] rounded-[14px] border border-border bg-popover pt-2 shadow-xl"
+        popupClass={`max-h-[460px] w-[320px] pt-2 ${popoverSurface()}`}
         trigger={button()}
       >
         <Text role="header" class={`${type.note} px-5 pb-1 pt-1 font-semibold text-muted-foreground`}>{props.title}</Text>
