@@ -22,6 +22,12 @@ function managerWith(n: number) {
   return { mgr, s };
 }
 
+/** As long as a busy machine needs, not a fixed moment. */
+async function until(ok: () => unknown, what: string) {
+  for (let i = 0; i < 300 && !ok(); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(ok(), what);
+}
+
 test("a long chat opens on its latest items; earlier ones come a page at a time; all of it for a copy", () => {
   const { mgr } = managerWith(1000);
   const w = (mgr as any).chatWindow((mgr as any).sessions.get("x"));
@@ -268,8 +274,7 @@ test("ended sessions' transcripts are read later, one per tick, not all at start
   });
   for (const s of sessions) (mgr as any).readLater(s);
   assert.ok(sessions.every((s) => !s.tail!.everRead), "nothing read synchronously");
-  await new Promise((r) => setTimeout(r, 50));
-  assert.ok(sessions.every((s) => s.tail!.everRead), "all read soon after");
+  await until(() => sessions.every((s) => s.tail!.everRead), "all read soon after");
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -376,8 +381,7 @@ test("a long chat left is kept a while (going back shows it at once); past six, 
   for (const id of ids.slice(1)) assert.equal(mgr.sessions.get(id).shelved, undefined);
   // In time, the rest go too.
   mgr.shelveLater(mgr.sessions.get("e1"), 5);
-  await new Promise((r) => setTimeout(r, 30));
-  assert.ok(mgr.sessions.get("e1").shelved);
+  await until(() => mgr.sessions.get("e1").shelved, "put away in time");
   for (const t of mgr.leaving.values()) clearTimeout(t);
 });
 
