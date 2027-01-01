@@ -44,3 +44,27 @@ test("Find stands over the chat in glass: it doesn't move, open or closed", asyn
   await app.wait(400);
   expect(last()).toBe(was);
 });
+
+test("the sidebar's edge stays where it is as Settings opens, in both styles and however wide it was made", async () => {
+  const app = await day();
+  const edge = () => {
+    const l = app.layout("id:settings-sidebar")!;
+    return Math.round(l.x + l.width);
+  };
+  const handle = () => Math.round(app.layout("label:Sidebar width")!.x + 3);
+  for (const name of ["Standard", "Liquid Glass"] as const) {
+    await style(app, name);
+    for (const by of [0, 40]) {
+      const before = handle();
+      if (by) await app.drag("label:Sidebar width", { x: by, y: 0 });
+      await app.wait(300);
+      const was = handle();
+      expect(was).toBe(before + by);
+      await app.press("label:Settings");
+      await app.waitFor("id:settings-sidebar");
+      expect(edge()).toBe(was);
+      await app.press("label:Back");
+      await app.waitFor("id:chat-list");
+    }
+  }
+});
