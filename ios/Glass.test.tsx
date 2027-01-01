@@ -111,3 +111,22 @@ test("what is new begins below the header, however tall it turns out, and a chat
   await app.wait(600);
   expect(Math.round(box(app, "text:/^Later part 3 is tidy/").y - was)).toBe(0);
 });
+
+test("a question that comes in another's place is read from its start", async () => {
+  const app = await open("test/GlassHarness.tsx", { width: 375, height: 667, fontScale: 1.5, safeArea: { top: 20, bottom: 0 } });
+  await app.waitFor("label:Settings");
+  await app.wait(1500);
+  await app.press("label:/^Agents/");
+  await app.press("label:/^Ship relay 1.4/");
+  await app.waitFor("text:/^Which region first, now/");
+  await app.wait(500);
+  const top = (q: string) => box(app, q).y - box(app, "label:The agent asks").y;
+  const was = top("text:/^Which region first, now/");
+  await app.scroll("label:The agent asks", 200);
+  await app.wait(400);
+  expect(top("text:/^Which region first, now/") < was).toBe(true);
+  await app.press("label:Neither yet");
+  await app.waitFor("text:/^And which one after that/");
+  await app.wait(400);
+  expect(top("text:/^And which one after that/")).toBe(was);
+});

@@ -1,6 +1,6 @@
 // The CLI asks: a permission, a question or a plan, answered by a tap over the message field. A permission
 // has its answers side by side, where the thumb is; any other question keeps the CLI's own rows.
-import { computed, effect, keyboardFrame, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { computed, effect, keyboardFrame, Scroll, signal, Text, untracked, View, windowSize, type ScrollRef } from "nsh";
 import { Input } from "nsh/base";
 import { approvalOf, shortCommand } from "../lib/approve";
 import { PROMPT_KIND, promptKind, proposedPlan, waitingTool } from "../lib/promptkind";
@@ -21,6 +21,9 @@ export function PromptCard(props: { agent: () => Agent; card: () => Card; /** Th
   const whole = signal(false);
   /** The card as last drawn: what is still on its way when the chat is left goes on by it. */
   let last: Card | undefined;
+  /** The card's own scroller, where it has one, and that of what stands under the question. */
+  let all: ScrollRef | undefined;
+  let rest: ScrollRef | undefined;
   const card = () => props.card();
   /** The answer being typed, kept by the store for this question alone. */
   const typing = () => answerOf(props.agent().id, card().question);
@@ -60,6 +63,8 @@ export function PromptCard(props: { agent: () => Agent; card: () => Card; /** Th
       turn++;
       sending = false;
       ticks.set({});
+      // (Read from its start, however far down the one before was.)
+      for (const l of [all, rest]) l?.scrollTo({ y: 0, animated: false });
     } else {
       const held = untracked(ticks);
       for (const o of now.options) if (held[o.label] && !held[o.label].busy && held[o.label].on === !!o.checked) setTick(o.label, undefined);
@@ -172,7 +177,7 @@ export function PromptCard(props: { agent: () => Agent; card: () => Card; /** Th
         <Text class={`${type.note} text-muted-foreground`}>{PROMPT_KIND[kind()].label}</Text>
       </View>
       <Text class={`${type.body} font-semibold text-foreground`} style={{ numberOfLines: 6 }}>{lines()[0] ?? ""}</Text>
-      <Scroll style={{ maxHeight: room() }} contentClass="gap-3" keyboardShouldPersistTaps="handled">
+      <Scroll ref={(x: ScrollRef) => (rest = x)} style={{ maxHeight: room() }} contentClass="gap-3" keyboardShouldPersistTaps="handled">
         <Each of={lines().slice(1)} key="index">
           {(l) => (
             <If when={l().startsWith("$ ")} else={<Text class={`select-text ${type.second} text-muted-foreground`}>{l()}</Text>}>
@@ -269,7 +274,7 @@ export function PromptCard(props: { agent: () => Agent; card: () => Card; /** Th
     >
       {/* (Over the chat it has no more than what the header and the field leave: then all of it scrolls.) */}
       <View accessibilityLabel="The agent asks" class="mx-4 mb-2 overflow-hidden rounded-[20px] border border-line bg-card">
-        <Scroll style={{ maxHeight: props.most!() }} contentClass="gap-3 p-4" keyboardShouldPersistTaps="handled">
+        <Scroll ref={(x: ScrollRef) => (all = x)} style={{ maxHeight: props.most!() }} contentClass="gap-3 p-4" keyboardShouldPersistTaps="handled">
           <Body />
         </Scroll>
       </View>
