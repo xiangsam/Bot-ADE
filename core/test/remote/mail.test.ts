@@ -151,6 +151,8 @@ test("between leaders on two machines, the Mac passes it on; a name nobody has i
   assert.deepEqual(m.said(), []);
   await box.mgr.routeToThread("nowhere", "Hello?", box.s.id);
   await until(() => box.said().some((t: string) => /not delivered: there is no thread “nowhere”/.test(t)));
+  // (Gone from there only once this Mac said it has it: left before that, it is kept for this Mac a while.)
+  await until(() => !box.mgr.state.state.mail);
   await m.k.done();
   // A name that two others have: whoever wrote it hears which there are, and nothing is left behind.
   const two = [await machine("web"), await machine("web")];
