@@ -47,6 +47,7 @@ import {
   toast,
   type ChatTextSize, type ChatWidth,
   type SettingsPane,
+  sidebarWidth,
 } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Icon, ProviderGlyph, type IconName } from "../ui/Icon";
@@ -89,8 +90,9 @@ export function SettingsView() {
   effect(() => keymap.bind("escape", () => closeSettings(), { when: "notEditing" }));
   return (
     <View class="flex-1 flex-row bg-background">
-      {/* The source list, under the window's buttons, with the way back first. */}
-      <View class={glass() ? "m-[8px] mr-0 w-[212px] gap-[2px] overflow-hidden rounded-[18px] border border-sidebar-border bg-sidebar px-2 pt-[44px] shadow-md" : "w-[220px] gap-[2px] border-r border-line bg-sidebar px-2.5 pt-[52px]"} macos={glass() ? { backdrop: { material: "sidebar", blending: "behindWindow" } } : undefined}>
+      {/* The source list, under the window's buttons, with the way back first: as wide as the sidebar it takes the
+          place of, so its edge stays where it was. (In glass 8 of that is the gap beside the pane.) */}
+      <View class={glass() ? "m-[8px] mr-0 shrink-0 gap-[2px] overflow-hidden rounded-[18px] border border-sidebar-border bg-sidebar px-2 pt-[44px] shadow-md" : "shrink-0 gap-[2px] border-r border-line bg-sidebar px-2.5 pt-[52px]"} testID="settings-sidebar" style={{ width: sidebarWidth() - (glass() ? 8 : 0) }} macos={glass() ? { backdrop: { material: "sidebar", blending: "behindWindow" } } : undefined}>
         <BaseButton
           onPress={() => closeSettings()}
           accessibilityLabel={tr("Back")}
