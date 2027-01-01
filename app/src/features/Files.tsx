@@ -454,7 +454,7 @@ export function FileSheet() {
       accessibilityLabel={`File ${f()?.path ?? ""}`}
       animation="fade"
       style={box()}
-      class="my-auto overflow-hidden rounded-[14px] border border-border bg-background shadow-2xl"
+      class={`my-auto overflow-hidden ${glass() ? "rounded-[22px]" : "rounded-[14px]"} border border-border bg-background shadow-2xl`}
     >
       <View class="h-[46px] flex-row items-center gap-2 border-b border-line pl-4 pr-2">
         <Icon name={remote() ? "globe" : "doc"} size={13} tint={tint("faint")} />

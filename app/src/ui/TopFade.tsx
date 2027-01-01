@@ -7,9 +7,9 @@ import { View } from "nsh";
 export const TopFade = (props: { low?: boolean; under?: number }) => (
   <View class="z-10 h-0" style={{ pointerEvents: "none" }}>
     <If when={props.under} else={<View class={`absolute left-0 right-0 top-0 ${props.low ? "h-[6px]" : "h-[16px]"} bg-linear-to-b from-background to-background/0`} style={{ pointerEvents: "none" }} />}>
-      {/* All but gone behind the title, so it stays readable. (No blur: AppKit doesn't draw a masked one, and one
+      {/* Gone behind the title, so it stays readable; it fades in below it. (No blur: AppKit doesn't draw a masked one, and one
           that isn't ends at a line.) */}
-      <View class="absolute left-0 right-0 top-0 bg-linear-to-b from-background/94 from-50% to-background/0" style={{ pointerEvents: "none", height: props.under! + 20 }} />
+      <View class="absolute left-0 right-0 top-0 bg-linear-to-b from-background from-70% to-background/0" style={{ pointerEvents: "none", height: props.under! + 20 }} />
     </If>
   </View>
 );

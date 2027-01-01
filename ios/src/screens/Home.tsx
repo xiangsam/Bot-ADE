@@ -413,7 +413,7 @@ function Face(props: { nav: Nav; /** A holiday's hello: this falls past the page
     return f().working ? `${f().working} working` : f().needs ? "" : heardAll() ? (wordsNow() ? `${wordsNow()} · all quiet` : "All quiet") : "Connecting…";
   };
   return (
-    <View class={glass() ? "" : "bg-background"} style={{ paddingTop: safeArea().top - (pane() ? PANE_GAP : 0) }}>
+    <View class={glass() ? "" : "bg-background pt-[env(safe-area-inset-top)]"} style={glass() ? { paddingTop: pane() ? Math.max(8, safeArea().top - PANE_GAP) : safeArea().top } : undefined}>
       <View class={`min-h-[52px] flex-row items-center gap-3 pl-4 pt-1 ${glass() ? "pr-4" : "pr-2"}`}>
         <View onPress={pat} accessible={up().length > 0} accessibilityLabel={up().length ? `Connected to ${listed(up().map(macName), 30)}` : undefined}>
           <ShepherdAvatar size={44} brief mood={face()} wear={wearNow()} quiet={allAway()} />
@@ -435,7 +435,7 @@ function Face(props: { nav: Nav; /** A holiday's hello: this falls past the page
           </Text>
         </View>
         {/* (On the iPad's pane no glass of their own: it is glass itself.) */}
-        <View class="flex-row items-center rounded-full" style={pane() ? undefined : discStyle()}>
+        <View class={`flex-row items-center rounded-full ${glass() ? "" : "gap-3"}`} style={pane() ? undefined : discStyle()}>
         <IconButton icon="gear" label="Settings" onPress={() => props.nav.settings()} />
         <If when={side() === "agents"} else={<IconButton icon="compose" label="New Thread" onPress={() => void askNewThread(props.nav)} disabled={!anyOnline()} />}>
           <IconButton icon="compose" label="New Agent" onPress={() => props.nav.newAgent()} disabled={!anyOnline()} />

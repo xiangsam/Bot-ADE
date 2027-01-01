@@ -336,6 +336,12 @@ export class FakeMac implements MacLink {
     this.chats.bot1 = [...this.chats.bot1, ...items];
     this.set("bot1", { unread: true });
   }
+  /** A question of Shepherd's own in the main chat, and a day's news since. */
+  mainAsks() {
+    this.chats.bot1 = [...this.chats.bot1, { id: "1f2e:1", kind: "assistant", ts: new Date().toISOString(), text: "**Two releases are ready**\n\n**Needs your call: which goes out first?**\n- **Option A** (recommended): The relay\n- **Option B**: The site" }];
+    this.shepherdNews();
+    this.set("bot1", { asks: "bot1:1f2e:1" });
+  }
   #before: ChatItem[] = [];
   /** A main chat whose latest page is nearly all steps: what was said is on the two before it. */
   old3() {

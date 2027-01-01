@@ -19,7 +19,7 @@ const theme = (): Theme => {
   return {
     cssVars: {
       theme,
-      light: { ...light, sidebar: "rgba(252,252,254,0.6)", "sidebar-border": "rgba(255,255,255,0.6)", "popover-glass": "rgba(255,255,255,0.5)" },
+      light: { ...light, sidebar: "rgba(252,252,254,0.6)", "sidebar-border": "rgba(255,255,255,0.6)", "popover-glass": "rgba(255,255,255,0.78)" },
       dark: { ...dark, sidebar: "rgba(30,30,33,0.42)", "sidebar-border": "rgba(255,255,255,0.12)", "popover-glass": "rgba(34,34,37,0.5)" },
     },
   };
@@ -42,7 +42,7 @@ export const menuSurface = () => (glass() ? "rounded-[14px] glass backdrop-blur-
 export const menuMaterial = () => (glass() ? undefined : ({ backdrop: { material: "popover", blending: "behindWindow" } } as const));
 export const overMaterial = (material: "popover" | "hudWindow" = "popover") => (glass() ? undefined : ({ backdrop: { material, blending: "withinWindow" } } as const));
 /** A dialog's panel: denser than a menu, as text behind it mustn't be read through it. */
-export const dialogSurface = () => (glass() ? "rounded-[22px] glass backdrop-blur-xl bg-popover/70 shadow-2xl" : "rounded-[14px] border border-border bg-popover shadow-2xl");
+export const dialogSurface = () => (glass() ? "rounded-[22px] glass backdrop-blur-xl bg-popover/80 shadow-2xl" : "rounded-[14px] border border-border bg-popover shadow-2xl");
 /** The message box, over the end of the chat. */
 export const fieldSurface = () => (glass() ? "rounded-[20px] glass backdrop-blur-xl bg-card/45 shadow-md" : "rounded-[12px] border border-input bg-card");
 /** Buttons that belong together, over what scrolls. */

@@ -891,9 +891,12 @@ export function Sidebar() {
   return (
     // (In glass a pane that floats on the page, clear of the window's edges, with the desktop's colours in it.)
     <View class={glass() ? "h-full bg-background p-[8px] pr-0" : "h-full"} style={{ width: sidebarWidth() }}>
+      <If when={glass()}>
+        <View class="absolute left-0 right-0 top-0 h-[8px]" desktop={{ windowDrag: true }} />
+      </If>
     <View class={glass() ? "flex-1 overflow-hidden rounded-[18px] border border-sidebar-border bg-sidebar shadow-md" : "flex-1 border-r border-sidebar-border bg-sidebar"} macos={{ backdrop: { material: "sidebar", blending: "behindWindow" } }}>
       {/* The title bar's row: the window's buttons, then the sidebar's own tools; it drags the window. */}
-      <View class={`${glass() ? "h-[44px] pl-[76px] pr-2" : "h-[52px] pl-[84px] pr-3"} flex-row items-center gap-0.5`} desktop={{ windowDrag: true }}>
+      <View class={`${glass() ? "mb-[8px] h-[34px] pl-[80px] pr-2" : "h-[52px] pl-[84px] pr-3"} flex-row items-center gap-0.5`} desktop={{ windowDrag: true }}>
         <IconButton icon="sidebar" label="Hide Sidebar" shortcut={keyLabel("sidebar")} tone="muted" onPress={toggleSidebar} />
         <IconButton icon="search" label="Search" shortcut={keyLabel("palette")} tone="muted" onPress={() => setPaletteOpen(true)} />
         <View class="flex-1" />

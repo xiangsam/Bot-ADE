@@ -1,7 +1,7 @@
 // One agent's (or Shepherd thread's) chat: its messages as the Mac app shows them (Markdown
 // replies, tool rows folded to one line, a tap opens one), streamed live; a prompt card answerable
 // by tap; and the composer, which sends, or queues while the agent works, and stops a turn.
-import { cleanup, colorScheme, computed, effect, keyboardFrame, keymap, List, safeArea, signal, Text, untracked, View, type InputRef, type ViewRef } from "nsh";
+import { cleanup, colorScheme, computed, effect, keyboardFrame, keymap, List, safeArea, signal, Text, untracked, View, windowSize, type InputRef, type ViewRef } from "nsh";
 import { Input, MenuButton } from "nsh/base";
 import { clockTime, firstLine, isBoardItem, isDreamItem } from "../lib/format";
 import { choiceIn } from "../lib/choice";
@@ -14,7 +14,7 @@ import { effortLabel, effortOptions, modeIcon, modelNow, modelOptions, modelText
 import { foldChat, type Fold, type Folded } from "../lib/folds";
 import { macOf } from "../lib/ids";
 import type { Agent, ChatItem } from "../lib/types";
-import { InboxTimeline } from "./Inbox";
+import { InboxTimeline, type OutOfSight } from "./Inbox";
 import { dispatchOf, isAdeNote, noteHead } from "../lib/inbox";
 import { splitAttached } from "../lib/attached";
 import { BottomFade, TopFade, Under } from "../ui/Fade";
@@ -490,6 +490,10 @@ function Composer(props: { agent: () => Agent; inbox?: boolean; /** Its field, t
   const bottom = () => Math.max(keyboardFrame().height, safeArea().bottom) + 8;
   return (
     <View class={`w-full max-w-[820px] self-center px-4 pt-2 ${glass() ? "" : "bg-background"}`} style={{ paddingBottom: bottom(), pointerEvents: "box-none" }}>
+      {/* (What runs on beneath the field isn't pressed by a finger that lands just under it.) */}
+      <If when={glass()}>
+        <View class="absolute bottom-0 left-0 right-0" style={{ height: bottom() }} onStartShouldSetResponder={() => true} />
+      </If>
       <Each of={unsentIn(props.agent().id)} key={(u) => u.key}>
         {(u) => (
           <Banner
@@ -759,9 +763,13 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
   /** In glass, what floats over the chat's top and bottom, as measured. */
   const over = signal(untracked(headerLeast));
   const below = signal(0);
+  /** The field and what stands between it and a card that asks. */
+  const foot = signal(0);
   const room = () => (glass() ? { top: over(), bottom: below() } : { top: 0, bottom: 0 });
   const latest = createLatest(room);
   const inboxLatest = createLatest(room);
+  /** The main chat's own. */
+  const inboxAsks = signal<OutOfSight | undefined>(undefined);
   const fresh = followPlace({
     key: agentKey(props.id),
     latest,
@@ -882,7 +890,7 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
     <View class="flex-1 flex-row bg-background">
     <View class="min-w-0 flex-1">
       {/* (In glass what is over the chat floats, and it runs on under it: so much room at its ends.) */}
-      <View class={glass() ? "absolute left-0 right-0 top-0 z-20" : ""} style={{ pointerEvents: "box-none" }} onLayout={(e) => over.set(Math.round(e.bounds.size.height))}>
+      <View class={glass() ? "absolute left-0 right-0 top-0 z-30" : ""} style={{ pointerEvents: "box-none" }} onLayout={(e) => over.set(Math.round(e.bounds.size.height))}>
       <Under at="top" height={over() + 24} />
       <Header
         over
@@ -912,7 +920,7 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
         <CrewStrip id={props.id} onPress={() => props.onCrew?.()} />
       </If>
       <If when={note()}>
-        <View class="w-full max-w-[820px] self-center px-4 pb-2 pt-1">
+        <View class={`w-full max-w-[820px] self-center px-4 pb-2 ${glass() ? "pt-2" : "pt-1"}`}>
           <Banner
             tone={connecting() ? "plain" : "warning"}
             busy={!!connecting()}
@@ -932,7 +940,7 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
         <TopFade />
       </If>
       <If when={inbox()}>
-        <InboxTimeline room={room} id={props.id} unread={() => unread} latest={inboxLatest} onReply={() => field?.focus()} onOpen={(id) => props.onOpen?.(id)} onAnswer={answer} />
+        <InboxTimeline onAsks={(of) => inboxAsks.set(of)} room={room} id={props.id} unread={() => unread} latest={inboxLatest} onReply={() => field?.focus()} onOpen={(id) => props.onOpen?.(id)} onAnswer={answer} />
       </If>
       {/* Its Shepherd is gone and no other Mac has one: the page moves on when one is back. */}
       <If when={gone() && !other()}>
@@ -1029,16 +1037,17 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
       <If when={!(gone() && !other())}>
         <Latest of={inbox() ? inboxLatest : latest} />
       </If>
-      <If when={!inbox() && asks().length}>
+      <If when={(inbox() ? inboxAsks()?.asks() : asks())?.length}>
         <View class="w-full max-w-[820px] self-center">
-          <AsksLine asks={asks()} onShow={(a) => void showAsk(a)} />
+          <AsksLine asks={(inbox() ? inboxAsks()?.asks() : asks()) ?? []} onShow={(a) => void (inbox() ? inboxAsks()?.show(a) : showAsk(a))} />
         </View>
       </If>
       <If when={agent()?.prompt}>
         <View class="w-full max-w-[820px] self-center">
-          <PromptCard agent={() => agent()!} card={() => agent()!.prompt!} onAnswered={() => cleared.set(true)} />
+          <PromptCard agent={() => agent()!} card={() => agent()!.prompt!} most={glass() ? () => Math.max(120, windowSize().height - over() - foot() - 16) : undefined} onAnswered={() => cleared.set(true)} />
         </View>
       </If>
+      <View style={{ pointerEvents: "box-none" }} onLayout={(e) => foot.set(Math.round(e.bounds.size.height))}>
       <If when={cleared() && !agent()?.prompt && next()}>
         <View class="w-full max-w-[820px] self-center">
           <NextWaiting next={next()!} more={waitingElse().length - 1} onOpen={(id) => props.onSwap?.(id)} />
@@ -1053,6 +1062,7 @@ export function Chat(props: { id: string; onBack?: () => void; backLabel?: strin
       <If when={agent()}>
         <Composer agent={() => agent()!} inbox={inbox()} field={(f) => (field = f)} onSent={() => (inbox() ? inboxLatest : latest).sent()} />
       </If>
+      </View>
       </View>
     </View>
     <If when={pane()}>

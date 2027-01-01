@@ -14,6 +14,7 @@ import { HEAD, layOut, planAreas, route, star, TILE_H, type Point } from "../lib
 import type { Agent } from "../lib/core";
 import { keyLabel } from "../lib/commands";
 import { Button, ButtonFace, IconButton, type ButtonSize, type ButtonVariant } from "../ui/Button";
+import { barSurface } from "../ui/glass";
 import { Icon } from "../ui/Icon";
 import { reduced, WHEEL_LINE } from "../ui/motion";
 import { PickDown, PickIcon, type PickItem } from "../ui/PickMenu";
@@ -715,6 +716,7 @@ export function ArchPage(props: { ws: string }) {
         {/* The page's own switcher: the sidebar's filter and the chat stay as they are. */}
         <PickDown placement="bottom" label={`${place().machine ? `${machineName(place().machine)} · ` : ""}${name()}`} a11y={tr("Project: %{name}. Switch", { name: name() })} tooltip={others() ? tr("Show another project") : undefined} searchLabel={tr("Filter projects")} items={projectItems} />
         <View class="flex-1" />
+        <View class={`flex-row items-center ${barSurface()}`}>
         <If when={view()?.state === "map" && view()?.git}>
           <PickDown keep placement="bottom" align="end" width={280} label={marksText()} a11y={tr("Marked: %{what}. Change", { what: marksText() })} tooltip={tr("Whose changes are marked")} items={marksItems} />
         </If>
@@ -725,6 +727,7 @@ export function ArchPage(props: { ws: string }) {
           <PickIcon icon="more" label={tr("Map Actions")} width={280} items={more} />
         </If>
         <IconButton icon="close" label={tr("Close Architecture")} shortcut={keyLabel("arch")} tone="muted" onPress={() => showArch(null)} />
+        </View>
       </View>
       <View class="min-h-0 flex-1" onLayout={(e) => size.set({ w: Math.round(e.bounds.size.width), h: Math.round(e.bounds.size.height) })}>
         <If

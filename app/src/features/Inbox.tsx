@@ -415,6 +415,8 @@ export function InboxView(props: { agentId: string; inset?: number }) {
     </List>
     <View class="absolute left-0 right-0 top-0 items-center" style={{ pointerEvents: "box-none" }}>
       <HolidayFalls />
+    </View>
+    <View class="absolute left-0 right-0 items-center" style={{ pointerEvents: "box-none", top: glass() ? BAR : 0 }}>
       <Presence when={pastProfile() && !cardShows() && bubbles().length > 0} rise={-6}>
         <BotBar agentId={props.agentId} />
       </Presence>

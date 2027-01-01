@@ -29,3 +29,18 @@ test("in glass the chat begins at the window's top, under the toolbar, and a jum
   await style(app, "Standard");
   await app.waitUntil(() => top(app, "id:chat-list") === 52);
 });
+
+test("Find stands over the chat in glass: it doesn't move, open or closed", async () => {
+  const app = await day();
+  await style(app, "Liquid Glass");
+  await app.wait(600);
+  const last = () => app.layout("text:Good. Now the sign-up form, the same way")!.y;
+  const was = last();
+  await app.keyboard.press("mod+f");
+  await app.waitFor("label:Find in chat");
+  await app.wait(400);
+  expect(last()).toBe(was);
+  await app.keyboard.press("escape");
+  await app.wait(400);
+  expect(last()).toBe(was);
+});

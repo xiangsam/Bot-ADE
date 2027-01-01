@@ -16,7 +16,7 @@ import { tint } from "../ui/theme";
 import { hugeText, type } from "../ui/type";
 
 /** `onAnswered`: an answer has gone to the CLI. */
-export function PromptCard(props: { agent: () => Agent; card: () => Card; onAnswered?: () => void }) {
+export function PromptCard(props: { agent: () => Agent; card: () => Card; /** The tallest it may be, where it floats over the chat. */ most?: () => number; onAnswered?: () => void }) {
   const answered = signal<string | null>(null);
   const whole = signal(false);
   /** The card as last drawn: what is still on its way when the chat is left goes on by it. */
@@ -165,8 +165,8 @@ export function PromptCard(props: { agent: () => Agent; card: () => Card; onAnsw
       <Text class={`${type.headline} ${p.main ? "text-primary-foreground" : "text-foreground"}`} style={{ numberOfLines: 1 }}>{p.name}</Text>
     </View>
   );
-  return (
-    <View accessibilityLabel="The agent asks" class="mx-4 mb-2 gap-3 rounded-[20px] border border-line bg-card p-4">
+  const Body = () => (
+    <>
       <View class="flex-row items-center gap-1">
         <Icon name={PROMPT_KIND[kind()].icon} size={16} tint={tint(kind() === "question" || kind() === "plan" ? "primary" : "warning")} />
         <Text class={`${type.note} text-muted-foreground`}>{PROMPT_KIND[kind()].label}</Text>
@@ -256,7 +256,24 @@ export function PromptCard(props: { agent: () => Agent; card: () => Card; onAnsw
       <If when={card().submit}>
         <Button label={card().submit!.label} disabled={off() || !!answered()} onPress={() => void answer(card().submit!)} />
       </If>
-    </View>
+    </>
+  );
+  return (
+    <If
+      when={props.most}
+      else={
+        <View accessibilityLabel="The agent asks" class="mx-4 mb-2 gap-3 rounded-[20px] border border-line bg-card p-4">
+          <Body />
+        </View>
+      }
+    >
+      {/* (Over the chat it has no more than what the header and the field leave: then all of it scrolls.) */}
+      <View accessibilityLabel="The agent asks" class="mx-4 mb-2 overflow-hidden rounded-[20px] border border-line bg-card">
+        <Scroll style={{ maxHeight: props.most!() }} contentClass="gap-3 p-4" keyboardShouldPersistTaps="handled">
+          <Body />
+        </Scroll>
+      </View>
+    </If>
   );
 }
 

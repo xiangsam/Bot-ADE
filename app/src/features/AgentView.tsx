@@ -292,7 +292,10 @@ function Body(props: { id: string }) {
         <If when={glass()}>
           <View style={{ height: BAR }} />
         </If>
-        <TerminalPane agentId={props.id} />
+        {/* (In glass clear of the pane that floats beside it.) */}
+        <View class={`flex-1 ${glass() && isSidebarShown() ? "pl-[8px]" : ""}`}>
+          <TerminalPane agentId={props.id} />
+        </View>
         <Toasts strip />
       </If>
     </View>

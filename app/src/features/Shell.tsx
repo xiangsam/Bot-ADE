@@ -357,7 +357,7 @@ export function EmptyState() {
             {startAsk() ? tr("Look over the request, then send it. Nothing runs until you do.") : swarming() ? `${label()} coordinates: it splits the task, adds workers and brings their results together.` : `${label()} runs as the real CLI, as a chat or in its terminal.`}
           </Text>
         </View>
-        <View class="w-[680px] max-w-full overflow-hidden rounded-[12px] border border-input bg-card">
+        <View class={`w-[680px] max-w-full overflow-hidden ${glass() ? "rounded-[20px]" : "rounded-[12px]"} border border-input bg-card`}>
           <SendingNote id={NEW_DRAFT} draft={text()} onOriginal={() => {
             if (uploading()) return toast("Wait for the files to finish attaching", "info");
             cancelOut(NEW_DRAFT);

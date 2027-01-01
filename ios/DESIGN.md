@@ -87,6 +87,7 @@ A **Style** in Settings beside the appearance, from iOS 26: Standard, or Liquid 
 - **Solid is what is read or answered:** replies, code, questions, approvals, forms, and the amber, red and blue notes: over a chat that runs on beneath, a see-through tint can't be read.
 - **One layer.** Nothing glass stands in glass, and no glass is tinted: colour means state.
 - **What scrolls runs on underneath,** blurred and paler (`Under`), nearly to the end of what floats: words that show through run into those on the glass.
+- **Everything between the chat and the field stands in the dock** with the field: what is laid out after the list would be behind it. A card that asks is as tall as the header and the field leave; then it scrolls.
 - **Behind it is not in sight.** A list counts what a header or the field hides as in its view. `createLatest(room)` takes the two heights and measures the rows, so nothing hidden counts as read, a waiting question keeps its line, and a jump lands below the header.
 
 ## How an agent stands

@@ -49,7 +49,10 @@ export function createLatest(room: () => Room = () => ({ top: 0, bottom: 0 })) {
   /** (A little later, so nothing comes and goes while it scrolls.) */
   const lookSoon = () => {
     clearTimeout(soon);
-    soon = setTimeout(() => void look(), 150);
+    soon = setTimeout(() => {
+      soon = undefined;
+      void look();
+    }, 150);
   };
   effect(() => {
     room();
@@ -58,7 +61,7 @@ export function createLatest(room: () => Room = () => ({ top: 0, bottom: 0 })) {
   cleanup(() => clearTimeout(soon));
   const self = {
     list: () => list,
-    room: () => untracked(room),
+    room,
     /** A row's outer view. */
     row(v: ViewRef, key: () => string) {
       drawn.set(v, key);
@@ -86,8 +89,9 @@ export function createLatest(room: () => Room = () => ({ top: 0, bottom: 0 })) {
       const up = e.contentSize.height - (e.offset.y + e.size.height) > 120;
       if (up !== untracked(away)) away.set(up);
       if (!up) missed.set(false);
-      // (What floats hides and shows rows that stay in the list's own view.)
-      if (untracked(room).top || untracked(room).bottom) lookSoon();
+      // (What floats hides and shows rows that stay in the list's own view. Not put off by each move: a long
+      // scroll or a reply that grows would hold it back to its end.)
+      if (soon === undefined && (untracked(room).top || untracked(room).bottom)) lookSoon();
       self.onRest?.();
     },
     /** `last`: what is at the end now. Another there while it is scrolled up is news. */
