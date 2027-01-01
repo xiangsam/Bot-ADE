@@ -246,18 +246,20 @@ test("the agent list has this Mac's and the Linux machine's, then only what chan
   assert.equal(snap.workspaces.find((x: any) => x.workspace_id === "dir:box:/srv/api").machine, "box");
   await until(() => JSON.stringify(s.said()).includes("/w/idle"), 1000, "a project with no agent yet");
 
-  const n = s.said().length;
+  // How many chats are archived comes by itself, before or after any of these.
+  const lists = () => s.said().filter((m) => m.type !== "archived");
+  const n = lists().length;
   api.event("agents", { agents: [agent("a1", { state: "working" })] });
-  await until(() => s.said().length > n, 1000, "a delta");
-  const d = s.said().at(-1);
+  await until(() => lists().length > n, 1000, "a delta");
+  const d = lists().at(-1);
   assert.equal(d.type, "snapshot_delta");
   assert.deepEqual(d.lists.panes.upsert.map((x: any) => [x.pane_id, x.agent_status]), [["a1", "working"]]);
   api.event("agents", { agents: [agent("a1", { state: "working", step: "Edit x" })] });
   await tick(40);
-  assert.equal(s.said().at(-1).seq, d.seq, "nothing the phone shows changed: nothing sent");
+  assert.equal(lists().at(-1).seq, d.seq, "nothing the phone shows changed: nothing sent");
   api.event("agent.removed", { id: "a1" });
-  await until(() => s.said().at(-1).seq === d.seq + 1, 1000, "its going");
-  assert.deepEqual(s.said().at(-1).lists.panes.remove, ["a1"]);
+  await until(() => lists().at(-1).seq === d.seq + 1, 1000, "its going");
+  assert.deepEqual(lists().at(-1).lists.panes.remove, ["a1"]);
 });
 
 test("a chat: the latest page, older ones, then rows as they come", async () => {
