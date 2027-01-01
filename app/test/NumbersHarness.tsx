@@ -1,4 +1,5 @@
 // The app (no core) with three agents in its sidebar: ⌘1–⌘9 and the numbers ⌘ shows.
+import "./no-core";
 import { setAgentFixture } from "../src/store";
 
 const base = { provider: "claude", providerLabel: "Claude Code", state: "idle", project: "p", cwd: "/tmp/p", turn: 1, unread: false, createdMs: 0, items: 0 } as any;
