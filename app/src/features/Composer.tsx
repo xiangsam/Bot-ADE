@@ -89,6 +89,7 @@ import { ContextMeter, modelLabel } from "../ui/Meter";
 import { Spinner } from "../ui/Status";
 import { TodoStrip, todoStripShown } from "./Todos";
 import { WHEEL_LINE, dur, iconPressClass, reduced, settle } from "../ui/motion";
+import { fieldSurface } from "../ui/glass";
 import { tint } from "../ui/theme";
 import { PickDown } from "../ui/PickMenu";
 import { matchFiles, matchParts, mentionAt, mentionText, threadQuery } from "../lib/mentions";
@@ -997,7 +998,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   });
   return (
     <View class={`w-full transition-opacity duration-200 ${props.dimmed ? "opacity-60" : "opacity-100"}`}>
-      <View class="overflow-hidden rounded-[12px] border border-input bg-card">
+      <View class={`overflow-hidden ${fieldSurface()}`}>
       <AsksStrip thread={props.agent.id} />
       {/* As in Alma, the running step sits on the composer's top edge, part of the same box. */}
       <If when={shownBusy()}>

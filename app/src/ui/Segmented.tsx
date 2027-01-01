@@ -3,6 +3,7 @@
 import { Text } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { Icon, type IconName } from "./Icon";
+import { glass } from "./glass";
 import { tint } from "./theme";
 
 export function Segmented<T extends string>(props: {
@@ -18,8 +19,8 @@ export function Segmented<T extends string>(props: {
     <Tabs
       orientation="horizontal"
       accessibilityLabel={props.label}
-      class={`h-[24px] flex-row items-center rounded-[7px] bg-selection p-[2px] ${props.disabled ? "opacity-40" : ""} ${props.class ?? ""}`}
-      indicatorClass="inset-y-[2px] rounded-[5px] bg-card dark:bg-[#636366] shadow-sm border border-border dark:border-transparent transition-all duration-[240ms] ease-out motion-reduce:transition-none"
+      class={`h-[24px] flex-row items-center ${glass() ? "rounded-full" : "rounded-[7px]"} bg-selection p-[2px] ${props.disabled ? "opacity-40" : ""} ${props.class ?? ""}`}
+      indicatorClass={`inset-y-[2px] ${glass() ? "rounded-full" : "rounded-[5px]"} bg-card dark:bg-[#636366] shadow-sm border border-border dark:border-transparent transition-all duration-[240ms] ease-out motion-reduce:transition-none`}
     >
       <Each of={props.options} key={(o) => o.value}>
         {(option) => (

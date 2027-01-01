@@ -50,6 +50,9 @@ const ZH: Record<string, string> = {
   Phone: "手机",
   Notifications: "通知",
   Appearance: "外观",
+  Style: "风格",
+  Standard: "标准",
+  "Liquid Glass": "液态玻璃",
   Shortcuts: "快捷键",
   Advanced: "高级",
 

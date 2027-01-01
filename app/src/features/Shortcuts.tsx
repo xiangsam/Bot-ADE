@@ -4,6 +4,7 @@ import { WHEEL_LINE } from "../ui/motion";
 import { Dialog } from "nsh/base";
 import { Button, Kbd } from "../ui/Button";
 import { keyLabel } from "../lib/commands";
+import { dialogSurface } from "../ui/glass";
 import { openSettings } from "../store";
 
 const open = signal(false);
@@ -106,7 +107,7 @@ export function ShortcutsDialog() {
       accessibilityLabel="Keyboard shortcuts"
       animation="fade"
       backdropClass="bg-transparent"
-      class="mx-auto mt-[8%] max-h-[80%] w-[420px] max-w-full gap-3 overflow-hidden rounded-[14px] border border-border bg-popover p-4 shadow-2xl"
+      class={`mx-auto mt-[8%] max-h-[80%] w-[420px] max-w-full gap-3 overflow-hidden p-4 ${dialogSurface()}`}
     >
       <Text role="header" class="text-[15px] font-semibold text-foreground">
         Keyboard Shortcuts

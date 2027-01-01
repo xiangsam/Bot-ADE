@@ -3,7 +3,7 @@
 // call marked until read, the workers a reply names as links. Projects and topics have their own threads,
 // a row each on Home. Reply on a bubble quotes it. With several Macs each one's Shepherd is here, and each
 // bubble says which Mac it came from.
-import { cleanup, computed, effect, List, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, List, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { choiceIn } from "../lib/choice";
 import { clockTime } from "../lib/format";
 import { inboxBubbles, linkWorkers, workerOfNode, WORKER_EXTENSION, type InboxBubble } from "../lib/inbox";
@@ -11,7 +11,7 @@ import { turnsShown } from "../lib/turns";
 import { appId, macOf, ownId } from "../lib/ids";
 import type { Agent } from "../lib/types";
 import { agentOf, agentsById, chatLoading, chatMore, chats, chatsCame, followFeeds, generals, inboxDraftTo, inboxTarget, isDecisionRead, loadEarlier, macs, openDecisions, queuedRows, several, shepherdOf, statusOf, threadNamed, toast, type ThreadRow, threadPlace, workerWith } from "../store";
-import { AsksLine, Choice, choiceOpen, openAsks, pressed, type Waiting as WaitingAsk } from "../ui/Choice";
+import { Choice, choiceOpen, openAsks, pressed, type Waiting as WaitingAsk } from "../ui/Choice";
 import { Decision } from "../ui/Decision";
 import { Icon } from "../ui/Icon";
 import { NewLine, NewsHead } from "../ui/News";
@@ -20,7 +20,7 @@ import { tint } from "../ui/theme";
 import { Bubble, Dot, DreamNote, PassedCard, SmallButton, TextButton, Waiting } from "../ui/parts";
 import { FileChips } from "../ui/Files";
 import { quoteOf, splitQuote } from "../lib/quotes";
-import { Latest, type createLatest } from "../ui/Latest";
+import type { createLatest } from "../ui/Latest";
 import { copy, Markdown } from "../ui/Reply";
 import { Spinner, StatusMark } from "../ui/Status";
 import { says, stands } from "../lib/stands";
@@ -29,7 +29,10 @@ import { type } from "../ui/type";
 /** Fewer bubbles than this don't fill a page: what came before them is fetched. */
 const FEW = 12;
 
-export function InboxTimeline(props: { id: string; /** It had something new as it was opened. */ unread: () => boolean; latest: ReturnType<typeof createLatest>; onOpen: (id: string) => void; onAnswer: (general: string) => void; /** The field is for a reply now. */ onReply: () => void }) {
+/** Questions that wait out of sight, and the way to one. */
+export type OutOfSight = { asks: () => WaitingAsk[]; show: (a: WaitingAsk) => Promise<void> };
+
+export function InboxTimeline(props: { id: string; /** What floats over its ends. */ room: () => { top: number; bottom: number }; /** It had something new as it was opened. */ unread: () => boolean; latest: ReturnType<typeof createLatest>; onOpen: (id: string) => void; onAnswer: (general: string) => void; /** The field is for a reply now. */ onReply: () => void; /** The questions that wait out of sight, for the line over the field. */ onAsks: (of?: OutOfSight) => void }) {
   // The other Macs' main chats, followed while this one shows.
   effect(() => followFeeds(generals().filter((t) => t.id !== props.id).map((t) => t.id)));
   cleanup(() => followFeeds([]));
@@ -134,8 +137,9 @@ export function InboxTimeline(props: { id: string; /** It had something new as i
     }
     toast("Couldn't find the question.");
   };
+  props.onAsks({ asks, show: showAsk });
+  cleanup(() => props.onAsks(undefined));
   return (
-    <>
     <List
       ref={latest.ref}
       onScroll={latest.onScroll}
@@ -143,7 +147,8 @@ export function InboxTimeline(props: { id: string; /** It had something new as i
       onViewableItemsChange={(v) => latest.onSight(v.viewableItems.map((t) => t.item.key))}
       scrollEventThrottle={50}
       class="w-full max-w-[820px] flex-1 self-center"
-      contentClass="py-2"
+      contentStyle={{ paddingTop: 8 + props.room().top, paddingBottom: 8 + props.room().bottom }}
+      scrollbarInset={props.room()}
       each={bubbles()}
       keyExtractor={(b) => b.key}
       initialScrollAtEnd
@@ -194,7 +199,7 @@ export function InboxTimeline(props: { id: string; /** It had something new as i
       {/* (In a view of its own: the list gives a row to another message as it scrolls, and what it draws has to
           change with it. A row that is the choice itself makes it once.) */}
       {(b) => (
-        <View>
+        <View ref={(v: ViewRef) => latest.row(v, () => b().key)}>
           <If when={fresh() === b().key}>
             <NewLine />
           </If>
@@ -202,11 +207,6 @@ export function InboxTimeline(props: { id: string; /** It had something new as i
         </View>
       )}
     </List>
-    <Latest of={latest} />
-    <View class="w-full max-w-[820px] self-center">
-      <AsksLine asks={asks()} onShow={(a) => void showAsk(a)} />
-    </View>
-    </>
   );
 }
 

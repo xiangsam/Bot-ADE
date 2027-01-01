@@ -11,6 +11,7 @@ import { Button } from "../ui/Button";
 import { DisclosureRow, EmptyRow, Group, PaneHeader, Row, Value } from "../ui/Form";
 import { Icon } from "../ui/Icon";
 import { PickDown, type PickItem } from "../ui/PickMenu";
+import { dialogSurface } from "../ui/glass";
 import { tint } from "../ui/theme";
 import { codeSpans } from "./Composer";
 import { fill, tr } from "../lib/i18n";
@@ -394,7 +395,7 @@ export function AddMachineSheet(props: { open: boolean; onClose: () => void }) {
       accessibilityLabel={tr("Add Machine")}
       animation="fade"
       backdropClass="bg-transparent"
-      class="m-auto w-[480px] max-w-full gap-4 rounded-[14px] border border-border bg-popover p-5 shadow-2xl"
+      class={`m-auto w-[480px] max-w-full gap-4 p-5 ${dialogSurface()}`}
     >
       <View class="gap-1">
         <Text role="header" class="text-[15px] font-semibold text-foreground">

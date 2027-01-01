@@ -30,6 +30,7 @@ import { statusOf } from "../lib/status";
 import { Icon } from "../ui/Icon";
 import { markdownClasses } from "../ui/markdown";
 import { Spinner, StatusDot } from "../ui/Status";
+import { BAR, glass } from "../ui/glass";
 import { tint } from "../ui/theme";
 import { TopFade } from "../ui/TopFade";
 import { expanded, toggle, askHead, AskLine, askThread, AttachedFiles, BotBar, BotProfile, COLUMN, DreamNote, FoundAnswer, PassedCard, PassedLine, dispatchOf, isAdeNote, QuoteBlock, Thumbnails, WorkerChip, doingNow, flash, Flash, runsWith, ShowOriginal, TranslateButton, TextAction, lookingFor } from "./ChatView";
@@ -288,7 +289,7 @@ export function InboxView(props: { agentId: string; inset?: number }) {
         near = false;
         setTimeout(() => {
           const index = untracked(visible).findIndex((x) => x.key === key);
-          if (index >= 0) list?.scrollToIndex({ index, animated: glides(firstSeen, index), viewPosition: 0.2 });
+          if (index >= 0) list?.scrollToIndex({ index, animated: glides(firstSeen, index), viewPosition: 0.2, viewOffset: glass() ? BAR : 0 });
           setTimeout(() => flash(key), reduced() ? 60 : 350);
         }, 50);
         return true;
@@ -312,7 +313,7 @@ export function InboxView(props: { agentId: string; inset?: number }) {
     near = false;
     setTimeout(() => {
       const index = untracked(visible).findIndex((b) => b.key === all[at]!.key);
-      if (index >= 0) list?.scrollToIndex({ index, animated: glides(firstSeen, index), viewPosition: 0.2 });
+      if (index >= 0) list?.scrollToIndex({ index, animated: glides(firstSeen, index), viewPosition: 0.2, viewOffset: glass() ? BAR : 0 });
     }, 50);
   });
   const reply = (b: InboxBubble) => {
@@ -321,14 +322,14 @@ export function InboxView(props: { agentId: string; inset?: number }) {
   };
   return (
     <View class="flex-1">
-    <TopFade />
+    <TopFade under={glass() ? BAR : 0} />
     <List
       ref={(r: ListRef) => (list = r)}
       wheelLineHeight={WHEEL_LINE}
       class="flex-1"
       testID="inbox-list"
-      scrollbarInset={{ bottom: props.inset ?? 0 }}
-      contentClass="pb-4 pt-2"
+      scrollbarInset={{ top: glass() ? BAR : 0, bottom: props.inset ?? 0 }}
+      contentStyle={{ paddingTop: 8 + (glass() ? BAR : 0), paddingBottom: 16 }}
       each={visible()}
       keyExtractor={(b) => b.key}
       onViewableItemsChange={(v) => {
@@ -414,6 +415,8 @@ export function InboxView(props: { agentId: string; inset?: number }) {
     </List>
     <View class="absolute left-0 right-0 top-0 items-center" style={{ pointerEvents: "box-none" }}>
       <HolidayFalls />
+    </View>
+    <View class="absolute left-0 right-0 items-center" style={{ pointerEvents: "box-none", top: glass() ? BAR : 0 }}>
       <Presence when={pastProfile() && !cardShows() && bubbles().length > 0} rise={-6}>
         <BotBar agentId={props.agentId} />
       </Presence>

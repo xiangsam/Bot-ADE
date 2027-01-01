@@ -3653,6 +3653,8 @@ export interface Settings {
   chatWidth?: ChatWidth;
   /** Light or dark whatever the system shows; absent follows the system. */
   theme?: "light" | "dark";
+  /** The Liquid Glass style (ui/glass.ts); absent is the standard one. */
+  style?: "glass";
   terminalFont?: number;
   /** The terminal's font family; unset is the system's monospaced font (SF Mono). */
   terminalFontFamily?: string;
@@ -3677,7 +3679,7 @@ export interface Settings {
   /** Translation in the chats (translate.ts); its key is the core's, never here. */
   translate?: TranslateSettings;
 }
-const SETTING_KEYS = ["archProject", "defaultProvider", "editor", "launch", "notify", "chatText", "chatWidth", "workerProfiles", "terminalFont", "terminalFontFamily", "theme", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes", "language", "translate", "archKeep", "swarmModels", "swarmWorkers", "greetings", "greeted"] as const;
+const SETTING_KEYS = ["archProject", "defaultProvider", "editor", "launch", "notify", "chatText", "chatWidth", "workerProfiles", "terminalFont", "terminalFontFamily", "theme", "style", "cleanup", "keys", "branchPrefix", "snoozeIdleMinutes", "language", "translate", "archKeep", "swarmModels", "swarmWorkers", "greetings", "greeted"] as const;
 /** The branch prefix as the core uses it (worktrees.ts cleanPrefix): "ade/" unless a valid one is set. */
 export function branchPrefix(): string {
   const p = settings().branchPrefix;

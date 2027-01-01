@@ -57,6 +57,7 @@ import { language, type Language } from "../lib/i18n";
 import { Toggle } from "../ui/Toggle";
 import { cleanUpNow } from "./actions";
 import { COMMANDS, conflictsOf, keyLabel, keyOf, keystrokeOf, takenBy, recordingKey, resetKeys, setKey, type Command } from "../lib/commands";
+import { glass, glassOffered } from "../ui/glass";
 import { tint } from "../ui/theme";
 import { Group, PaneHeader, Row } from "../ui/Form";
 import { tr } from "../lib/i18n";
@@ -89,7 +90,7 @@ export function SettingsView() {
   return (
     <View class="flex-1 flex-row bg-background">
       {/* The source list, under the window's buttons, with the way back first. */}
-      <View class="w-[220px] gap-[2px] border-r border-line bg-sidebar px-2.5 pt-[52px]">
+      <View class={glass() ? "m-[8px] mr-0 w-[212px] gap-[2px] overflow-hidden rounded-[18px] border border-sidebar-border bg-sidebar px-2 pt-[44px] shadow-md" : "w-[220px] gap-[2px] border-r border-line bg-sidebar px-2.5 pt-[52px]"} macos={glass() ? { backdrop: { material: "sidebar", blending: "behindWindow" } } : undefined}>
         <BaseButton
           onPress={() => closeSettings()}
           accessibilityLabel={tr("Back")}
@@ -877,6 +878,20 @@ function Appearance() {
           ]}
         />
       </Row>
+      {/* (Of its own, not a fourth appearance: glass is light and dark too.) */}
+      <If when={glassOffered()}>
+        <Row label={tr("Style")}>
+          <Segmented<"standard" | "glass">
+            label={tr("Style")}
+            value={settings().style ?? "standard"}
+            onChange={(v) => setSetting("style", v === "standard" ? undefined : v)}
+            options={[
+              { value: "standard", label: tr("Standard") },
+              { value: "glass", label: tr("Liquid Glass") },
+            ]}
+          />
+        </Row>
+      </If>
       <Row label={tr("Chat width")}>
         <Segmented<ChatWidth>
           label={tr("Chat width")}

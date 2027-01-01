@@ -1,4 +1,5 @@
 // ADE: one window, a sidebar inbox of agents and the selected agent's chat or terminal.
+import { glass, glassOffered, setGlass } from "./src/ui/glass";
 import { cleanup, computed, createAnimatedValue, effect, mount, setColorScheme, signal, untracked, View } from "nsh";
 import { dur, reduced } from "./src/ui/motion";
 import { Application, currentWindow, Menu, Window } from "nsh/desktop";
@@ -340,6 +341,7 @@ function App() {
 // reloading after a core restart, leaves the harness the user last picked alone.
 // Light or dark as Settings says, else the system's.
 effect(() => setColorScheme(settings().theme ?? "system"));
+effect(() => setGlass(settings().style === "glass" && glassOffered()));
 
 let appliedDefault: string | undefined;
 effect(() => {
@@ -369,6 +371,8 @@ mount(() => (
     ref={(r: any) => (mainRef = r ?? undefined)}
     defaultSize={{ width: 1280, height: 820 }}
     minSize={{ width: 820, height: 520 }}
+    // (In glass the sidebar floats: its buttons stand clear of the pane's rounded corner.)
+    titleBar={{ style: "hidden", height: 52, ...(glass() ? { controlsOffset: { x: 20, y: 19 } } : {}) }}
   >
     {App}
   </Window>

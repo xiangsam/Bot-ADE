@@ -1,11 +1,11 @@
 // Where the reader was in each chat. Opened again, a chat is where it was left; when more was said since, it
 // opens where that begins, under "New" (or at its end, if all of it fits there). Kept on this device as the ids of
 // a message and a row, never words.
-import { cleanup, effect, lifecycle, signal, Storage, untracked } from "nsh";
+import { cleanup, computed, effect, lifecycle, signal, Storage, untracked } from "nsh";
 import type { createLatest } from "./Latest";
 
 /** `last`: the furthest message seen; `also`: in a page of several chats, the last seen of each other one (that one's Mac
- * may be out of reach the next time). `at`: the row at the top, when it wasn't left at its end. `more`: something had
+ * may be out of reach the next time). `at`: the row at the top, and how far into it the part in sight began, when it wasn't left at its end. `more`: something had
  * come below that they hadn't seen. */
 type Place = { last: string; also?: string[]; at?: { row: string; offset: number }; more?: true };
 const KEY = "places";
@@ -93,6 +93,20 @@ export function followPlace(o: {
   /** What was read of the part held here, before its Mac answers, counts; but "New" stays where it was put. */
   let seen: string | undefined = saved?.last;
   const find = () => untracked(() => placeIn({ saved: { ...saved!, last: fresh() ? saved!.last : seen! }, unread: o.unread(), ids: o.ids(), rows: o.rows(), says: o.says }));
+  /** Where it was sent. */
+  let aim: { row: string; offset: number } | undefined;
+  /** (Below what floats over the list's top.) */
+  const land = () => {
+    if (!aim || left || latest.moved()) return;
+    const index = untracked(o.rows).indexOf(aim.row);
+    if (index >= 0) latest.list()?.scrollToIndex({ index, animated: false, viewOffset: untracked(latest.room).top - aim.offset });
+  };
+  // A header that floats is measured only once it is drawn, and may have grown a line since: to the same place, below it.
+  const head = computed(() => latest.room().top);
+  effect(() => {
+    head();
+    if (untracked(landing)) untracked(land);
+  });
   /** (Never once the reader has moved it: they are where they want to be.) */
   const goTo = (p: ReturnType<typeof placeIn>) => {
     if (p.fresh) fresh.set(p.fresh);
@@ -102,10 +116,8 @@ export function followPlace(o: {
     landing.set(to.row);
     clearTimeout(landed);
     landed = setTimeout(() => landing.set(undefined), LAND_MS);
-    setTimeout(() => {
-      const index = untracked(o.rows).indexOf(to.row);
-      if (!left && !latest.moved() && index >= 0) latest.list()?.scrollToIndex({ index, animated: false, viewOffset: -to.offset });
-    }, 0);
+    aim = to;
+    setTimeout(land, 0);
   };
   const settle = async () => {
     let p = find();
@@ -147,7 +159,7 @@ export function followPlace(o: {
     clearTimeout(timer);
     timer = setTimeout(() => void latest.list()?.measureScrollPosition().then((p) => {
       const row = p && untracked(o.rows)[p.index];
-      at = row ? { row, offset: Math.round(p!.offset) } : undefined;
+      at = row ? { row, offset: Math.round(p!.offset + untracked(latest.room).top) } : undefined;
     }).catch(() => {}), 150);
   };
   /** The last one seen of each other chat. */

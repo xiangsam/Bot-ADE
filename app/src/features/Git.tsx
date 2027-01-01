@@ -12,6 +12,7 @@ import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Checkbox } from "../ui/Checkbox";
 import { Spinner } from "../ui/Status";
+import { dialogSurface } from "../ui/glass";
 import { tint } from "../ui/theme";
 import { parseDiff, type FileChange } from "./Changes";
 import { tip } from "../ui/Tip";
@@ -228,7 +229,7 @@ export function CommitSheet(props: { open: boolean; onClose: () => void; agent: 
       accessibilityLabel="Commit"
       animation="fade"
       backdropClass="bg-transparent"
-      class="m-auto w-[480px] max-w-full gap-4 rounded-[14px] border border-border bg-popover p-5 shadow-2xl"
+      class={`m-auto w-[480px] max-w-full gap-4 p-5 ${dialogSurface()}`}
       style={{ maxHeight: Math.max(320, (windowState()?.contentBounds.size.height ?? 820) - 32) }}
     >
       <View class="gap-1">
@@ -329,7 +330,7 @@ export function PrSheet(props: { open: boolean; onClose: () => void; agent: Agen
       accessibilityLabel="Create pull request"
       animation="fade"
       backdropClass="bg-transparent"
-      class="m-auto w-[480px] max-w-full gap-4 rounded-[14px] border border-border bg-popover p-5 shadow-2xl"
+      class={`m-auto w-[480px] max-w-full gap-4 p-5 ${dialogSurface()}`}
     >
       <View class="gap-1">
         <Text role="header" class="text-[15px] font-semibold text-foreground">

@@ -3,6 +3,7 @@ import { Text, View, type JSX } from "nsh";
 import { Button as BaseButton, Tooltip } from "nsh/base";
 import { Icon, type IconName } from "./Icon";
 import { iconPressClass, pressClass } from "./motion";
+import { glass } from "./glass";
 import { tint } from "./theme";
 import { tip } from "./Tip";
 
@@ -53,7 +54,7 @@ export function Button(props: {
       disabled={props.disabled}
       tooltip={tip(props.tooltip)}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
-      class={`flex-row items-center justify-center ${box[size()]} ${surface[variant()]} ${pressClass} focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40 ${props.class ?? ""}`}
+      class={`flex-row items-center justify-center ${box[size()]} ${glass() ? "rounded-full" : ""} ${surface[variant()]} ${pressClass} focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40 ${props.class ?? ""}`}
     >
       <If when={props.icon}>{(name) => <Icon name={name()} size={size() === "small" ? 13 : 15} tint={iconTint()} weight={1.8} />}</If>
       <Text class={`${textSize[size()]} font-medium ${ink[variant()]}`} style={{ numberOfLines: 1 }}>
@@ -73,7 +74,7 @@ export function ButtonFace(props: { label: string; variant?: ButtonVariant; size
       role="button"
       accessibilityLabel={props.label}
       tooltip={tip(props.tooltip)}
-      class={`flex-row items-center justify-center ${box[size()]} ${surface[variant()]} ${pressClass} focus-visible:outline-2 focus-visible:outline-ring`}
+      class={`flex-row items-center justify-center ${box[size()]} ${glass() ? "rounded-full" : ""} ${surface[variant()]} ${pressClass} focus-visible:outline-2 focus-visible:outline-ring`}
     >
       <Text class={`${textSize[size()]} font-medium ${ink[variant()]}`} style={{ numberOfLines: 1 }}>
         {props.label}
@@ -121,7 +122,7 @@ export function IconButton(props: {
           <Text class="text-[11px] text-foreground">{props.shortcut ? `${props.label}  ${props.shortcut}` : props.label}</Text>
         </Tooltip>
       }
-      class={`items-center justify-center rounded-[6px] hover:bg-hover active:bg-pressed ${props.selected ? "bg-selection" : ""} ${iconPressClass} focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-35 ${props.class ?? ""}`}
+      class={`items-center justify-center ${glass() ? "rounded-full" : "rounded-[6px]"} hover:bg-hover active:bg-pressed ${props.selected ? "bg-selection" : ""} ${iconPressClass} focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-35 ${props.class ?? ""}`}
       style={{ width: dim(), height: dim() }}
     >
       <Icon name={props.icon} size={glyph()} tint={color()} weight={1.7} />

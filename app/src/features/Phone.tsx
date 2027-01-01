@@ -12,6 +12,7 @@ import { Toggle } from "../ui/Toggle";
 import { AlmaGroup } from "./AlmaApp";
 import { UseRelay } from "./UseRelay";
 import { CodeText } from "./Machines";
+import { dialogSurface } from "../ui/glass";
 import { tr } from "../lib/i18n";
 
 /** Where the host stands with the relay, in a few words. */
@@ -327,7 +328,7 @@ export function PairPhoneSheet(props: { open: boolean; onClose: () => void }) {
       accessibilityLabel={tr("Pair iPhone")}
       animation="fade"
       backdropClass="bg-transparent"
-      class="m-auto w-[400px] max-w-full items-center gap-4 rounded-[14px] border border-border bg-popover p-5 shadow-2xl"
+      class={`m-auto w-[400px] max-w-full items-center gap-4 p-5 ${dialogSurface()}`}
     >
       <View class="w-full gap-1">
         <Text role="header" class="text-[15px] font-semibold text-foreground">

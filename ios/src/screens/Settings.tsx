@@ -13,6 +13,7 @@ import { TopFade } from "../ui/Fade";
 import { Segmented } from "../ui/Segmented";
 import { ActionRow, groupFingerprint, Header, InfoRow, NavRow, Section, SwitchRow } from "../ui/kit";
 import { type } from "../ui/type";
+import { glassOffered, look, setLook } from "../ui/glass";
 
 const stateWord = (m: Mac) => (m.status().state === "online" ? "Online" : m.status().state === "connecting" ? "Connecting" : "Offline");
 
@@ -68,8 +69,13 @@ export function Settings(props: { onBack?: () => void; backLabel?: string; onPai
           <ActionRow label="Pair Another Mac" onPress={props.onPair} />
         </Section>
         <Section title="Appearance" label="Appearance">
-          <View class="p-2.5">
+          <View class="gap-2 p-2.5">
             <Segmented label="Appearance" value={appearance()} onChange={setAppearance} options={[{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} />
+            {/* (Of its own, not a fourth appearance: glass is light and dark too.) */}
+            <If when={glassOffered()}>
+              <Text class={`${type.note} px-1.5 pt-1 text-muted-foreground`}>Style</Text>
+              <Segmented label="Style" value={look()} onChange={setLook} options={[{ value: "standard", label: "Standard" }, { value: "glass", label: "Liquid Glass" }]} />
+            </If>
           </View>
         </Section>
         <Section label="Shepherd">

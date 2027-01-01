@@ -967,3 +967,16 @@ The body is gone. Shepherd is now only the plush, flocked collie head of the use
 - With under 420 pt for the field's footer, effort is its glyph alone and Hand Over is only in the ⋯ menu.
 - A pane keeps the width it was seen at: dragged past its limit, it doesn't grow with the window later.
 - The Files pane names the open file on a row of its own; what to do with it is on the next. Text and controls start 12 pt in.
+
+## Liquid Glass
+
+A **Style** (Settings ▸ Appearance: Standard, Liquid Glass) beside the appearance, not a fourth one: glass is light and dark too.
+Offered from macOS 26. `ui/glass.ts` has every surface that differs; Standard is as it was.
+
+- **Glass is what floats:** the toolbar's buttons in one capsule, the message field, menus, the palette, dialogs, notes, Jump to Latest.
+  The sidebar floats 8 pt off the window's edges, in the system's own sidebar material (it shows the desktop).
+- **Solid is what is read:** replies, code, what an agent asks, settings, the New page's field (nothing runs on under it).
+- **One layer.** Nothing glass stands in glass; what is chosen or pressed inside is a wash. No glass is tinted: colour means state.
+- **The chat runs on under the toolbar** (`BAR`) and is gone behind the title, fading in just below it (`TopFade`'s `under`). Lists keep that much room
+  at their start, and a jump lands below it (`viewOffset`). AppKit doesn't draw a blur with a mask, so the fade is the page's colour.
+- A dialog's wash is denser than a menu's: the words behind it mustn't be read through it.

@@ -12,6 +12,7 @@ import { Group, Row } from "../ui/Form";
 import { Segmented } from "../ui/Segmented";
 import { Toggle } from "../ui/Toggle";
 import { CodeText } from "./Machines";
+import { dialogSurface } from "../ui/glass";
 import { tr } from "../lib/i18n";
 
 /** Where the core stands with Alma's app, in a few words. */
@@ -224,7 +225,7 @@ function AlmaCodeSheet(props: { open: boolean; onClose: () => void }) {
       accessibilityLabel={tr("Connect Alma's app")}
       animation="fade"
       backdropClass="bg-transparent"
-      class="m-auto w-[400px] max-w-full items-center gap-4 rounded-[14px] border border-border bg-popover p-5 shadow-2xl"
+      class={`m-auto w-[400px] max-w-full items-center gap-4 p-5 ${dialogSurface()}`}
     >
       <View class="w-full gap-1">
         <Text role="header" class="text-[15px] font-semibold text-foreground">

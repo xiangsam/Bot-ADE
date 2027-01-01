@@ -8,6 +8,7 @@ import { WHEEL_LINE } from "./motion";
 import { Input, Menu, MenuItem, MenuSeparator, Submenu } from "nsh/base";
 import type { ProviderId } from "../lib/core";
 import { Icon, ProviderGlyph, type IconName } from "./Icon";
+import { menuMaterial, menuSurface } from "./glass";
 import { tint } from "./theme";
 import { IconButton } from "./Button";
 import { tip } from "./Tip";
@@ -98,7 +99,7 @@ export function filterPicks(items: readonly (PickItem | null | undefined | false
   return out;
 }
 
-const POPUP = "rounded-[12px] border border-border bg-popover-glass p-1 shadow-xl";
+const popup = () => `${menuSurface()} p-1`;
 const ITEM =
   "group min-h-[30px] flex-row items-center gap-2.5 rounded-[7px] px-2 py-1 hover:bg-hover focus:bg-hover active:bg-pressed disabled:opacity-45 outline-none";
 
@@ -341,9 +342,9 @@ export function PickDown(props: {
       placement={props.placement ?? (props.flush ? "bottom" : "top")}
       align={props.align ?? (props.flush ? "end" : "start")}
       offset={6}
-      popupClass={POPUP}
+      popupClass={popup()}
       popupStyle={{ width: width() }}
-      popupMacos={{ backdrop: { material: "popover", blending: "behindWindow" } }}
+      popupMacos={menuMaterial()}
       popupStartingClass="opacity-0 translate-y-1"
       popupEndingClass="opacity-0"
       open={open()}
