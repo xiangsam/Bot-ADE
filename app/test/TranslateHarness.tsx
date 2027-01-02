@@ -111,6 +111,7 @@ Promise.all([import("../src/store"), import("../src/translate"), import("../src/
             <Control label="Do engine" run={() => on({})} />
             <Control label="Do sending" run={() => (on({}), ["a1", "bot", store.NEW_DRAFT].forEach((id) => translate.setSendsTranslated(id, true)))} />
             <Control label="Do other" run={() => (store.closeSettings(), store.select("buildbox:b1"))} />
+            <Control label="Do usage" run={() => emit("agents", { agents: (state.agents = state.agents.map((a) => (a.id === "a1" ? { ...a, usage: { context: 84_000, window: 200_000, model: "claude-opus-5-5" } } : a))), full: true })} />
             <Control label="Do reading" run={() => on({ autoRead: now - 3600_000 })} />
             <Control label="Do engine up" run={() => void (up = true)} />
             <Control label="Do go back" run={() => void store.rewindTo("a1", store.chatOf("a1").filter((it) => it.kind === "user").at(-1)!.id)} />

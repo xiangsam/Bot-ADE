@@ -1,7 +1,7 @@
 // The app's state. Signals stay private; screens read and change them through these functions.
 import type { Kept } from "./lib/kept";
 import { askNote } from "./lib/asks";
-import { loadTranslate, originalOf, type TranslateSettings } from "./translate";
+import { loadTranslate, originalOf, setSendsTranslated, type TranslateSettings } from "./translate";
 import { batch, Clipboard, computed, effect, LayoutAnimation, openUrl, signal, untracked } from "nsh";
 import { Application, windowState } from "nsh/desktop";
 import { readFile } from "fs/promises";
@@ -1190,6 +1190,8 @@ export function goBack() {
  * work. Nothing runs until its first message. */
 export function startNewAgent(place?: StartPlace, ask?: string) {
   dropStartAsk();
+  // (One that is starting took its choice along: this screen's messages go as typed until it is turned on here.)
+  if (untracked(startingNew)) setSendsTranslated(NEW_DRAFT, false);
   const arch = untracked(archSig) ?? undefined, agent = untracked(selectedId) ?? undefined;
   // (New Agent again while here: Back still goes where it did.)
   if (arch || agent) cameFromSig.set({ arch, agent });

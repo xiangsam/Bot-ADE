@@ -97,7 +97,7 @@ import { splitQuote, withQuote } from "../lib/quotes";
 import { recommendedAnswer } from "../lib/decisions";
 import { decides } from "../lib/report";
 import { answering, answerSent, AsksStrip } from "./Report";
-import { cancelOut, clearOut, noteSent, originalOf, translateOut, translatesOut, translatingOut } from "../translate";
+import { cancelOut, clearOut, engineSet, noteSent, originalOf, translateOut, translatesOut, translatingOut } from "../translate";
 import { SendingNote, SendsIn } from "./Translation";
 import { promptHistory, recallKeyApplies, recallStep } from "../lib/history";
 import { isLargePaste, pasteFileName, pasteLabel } from "../lib/paste";
@@ -653,6 +653,8 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   const narrow = () => footerWidth() < 680;
   /** Beside a pane in a small window: the model keeps its name, the rest are glyphs (Hand Over is in the ⋯ menu). */
   const tiny = () => footerWidth() < 420;
+  /** The same with the translate button in the row: the others move closer. */
+  const tight = () => tiny() && engineSet();
   const translating = () => !!translatingOut(props.agent.id);
   const canSend = () => hasContent() && !uploading() && !offline() && !translating();
   // Stop only while nothing waits to be sent: an upload in progress keeps it a (disabled) Send.
@@ -1116,7 +1118,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
       {/* The footer, as in Alma: what runs it on the left, how full it is and send on the right. */}
       <View class="h-[36px] flex-row items-center gap-2 pl-1.5 pr-1.5" onLayout={(e) => footerWidth.set(Math.round(e.bounds.size.width))}>
         {/* What runs it gives way in a narrow window; the meter and Send keep their place. */}
-        <View class="min-w-0 flex-1 flex-row items-center gap-2 overflow-hidden">
+        <View class={`min-w-0 flex-1 flex-row items-center overflow-hidden ${tight() ? "gap-1" : "gap-2"}`}>
         {/* The Open panel picks this Mac's files: a remote agent takes them dropped or pasted. */}
         <If when={capsOf(props.agent.id).pickers}>
           <IconButton
@@ -1171,10 +1173,6 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
             items={() => offlineInert(offline(), modeMenu(props.agent))}
           />
         </If>
-        {/* Whether this session's messages are translated before they go, and into what. */}
-        <If when={props.agent.provider !== "shell"}>
-          <SendsIn id={props.agent.id} short={narrow()} />
-        </If>
         {/* Hand it over to Shepherd ("托管"), or see that it is: writing to it takes it back. */}
         <If when={!props.agent.role && props.agent.provider !== "shell" && !tiny()}>
           <View
@@ -1192,9 +1190,14 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           </View>
         </If>
         </View>
+        {/* Whether this session's messages are translated before they go, and into what. Never cut off: while it is
+            on, this is where it says so and is turned off. */}
+        <If when={props.agent.provider !== "shell"}>
+          <SendsIn id={props.agent.id} short={narrow()} onChange={() => input?.focus()} />
+        </If>
         <If when={props.agent.usage}>
           <View class="shrink-0">
-            <ContextMeter usage={props.agent.usage!} />
+            <ContextMeter usage={props.agent.usage!} brief={tight()} />
           </View>
         </If>
         <BaseButton

@@ -54,7 +54,8 @@ export function usageRows(u: Usage, now = Date.now()): { label: string; value: s
 
 /** How full the model's context is: a slim gauge and the share when the window is known, the token
  * count otherwise. Resting the pointer on it opens a card with the session's numbers. */
-export function ContextMeter(props: { usage: Usage }) {
+/** `brief`: its number alone, where the row has no room for the bar. */
+export function ContextMeter(props: { usage: Usage; brief?: boolean }) {
   // Full is where the conversation gets compacted (Claude Code's autoCompactWindow), else the window.
   const limit = () => props.usage.compactAt ?? props.usage.window;
   const share = () => (limit() ? Math.min(1, props.usage.context / limit()!) : undefined);
@@ -72,12 +73,12 @@ export function ContextMeter(props: { usage: Usage }) {
       popupEndingClass="opacity-0"
       trigger={
         <View class="flex-row items-center gap-1.5 rounded-[6px] px-1 py-1 hover:bg-hover" accessible accessibilityLabel={a11y()}>
-          <If when={share() !== undefined}>
+          <If when={share() !== undefined && !props.brief}>
             <View class="h-[5px] w-[26px] overflow-hidden rounded-full bg-foreground/12">
               <View class={`h-full rounded-full ${fill()}`} style={{ width: Math.max(2, Math.round(26 * share()!)) }} />
             </View>
           </If>
-          <Text class="text-[11px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+          <Text class={`text-[11px] ${props.brief && (share() ?? 0) >= 0.9 ? "text-destructive" : "text-muted-foreground"}`} style={{ fontVariant: ["tabular-nums"] }}>
             {share() !== undefined ? pct(share()!) : tokens(props.usage.context)}
           </Text>
         </View>

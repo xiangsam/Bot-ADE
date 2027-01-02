@@ -272,10 +272,10 @@ export function EmptyState() {
       settled = true;
       still = settle(!!a, went);
       if (a) at_?.started?.(a.id, first.text), startPlaceUsed(opener);
-      // What it was started with goes on in its chat, and the next new agent starts with it off. (Turned off
-      // meanwhile, it stays off.)
-      if (a && !shell && sendsOut && (!same() || sendsTranslated(NEW_DRAFT))) {
-        setSendsTranslated(a.id, true);
+      // Its chat goes on with the choice as it shows now, and the next new agent starts with it off. (Another
+      // screen opened meanwhile has its own: see startNewAgent.)
+      if (a && !shell) {
+        if (same() ? sendsTranslated(NEW_DRAFT) : sendsOut) setSendsTranslated(a.id, true);
         if (same()) setSendsTranslated(NEW_DRAFT, false);
       }
       if (a && said.to) noteSent(a.id, said.text, prompt, said.to, at);
@@ -288,6 +288,8 @@ export function EmptyState() {
       if (a && swarm) again() || setNewAsSwarm(false);
     } finally {
       if (!settled) settle(false, went);
+      // (Not started: its words are in the field again, and so is how they go.)
+      if (!settled && sendsOut && !same()) setSendsTranslated(NEW_DRAFT, true);
       busy.set(false);
     }
   };
@@ -443,12 +445,12 @@ export function EmptyState() {
             <If when={provider() !== "shell" && efforts().length > 0}>
               <PickDown icon="bars" label={effortText()} a11y={`Effort: ${effortText() || "Default"}. Change`} tooltip={effortText() ? undefined : "Effort: Default"} items={effortItems} />
             </If>
-            <If when={provider() !== "shell"}>
-              <SendsIn id={NEW_DRAFT} short={footerWidth() < 680} />
-            </If>
             <View class="min-w-0 flex-1" />
             {/* Never squeezed: the pull-downs truncate first. */}
             <View class="shrink-0 flex-row items-center gap-1">
+            <If when={provider() !== "shell"}>
+              <SendsIn id={NEW_DRAFT} short={footerWidth() < 680} onChange={() => field?.focus()} />
+            </If>
             <If when={canSwarm() || cannot()}>
               <IconButton
                 icon="swarm"

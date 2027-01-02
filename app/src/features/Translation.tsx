@@ -146,10 +146,14 @@ export function TranslationPane() {
           </Row>
         </Group>
         <Group title={tr("Sending")}>
-          <Row label={tr("Send in")} help={tr("Turn it on in a chat, with the translate button under its message field: that chat's messages are then translated before they go. Your own words stay in the chat. Commands go as typed.")} last>
+          <Row label={tr("Send in")} last>
             <PickDown flush label={languageLabel(writeLanguage())} a11y={`${tr("Send in")}: ${languageLabel(writeLanguage())}`} items={() => pickLanguage(writeLanguage(), (write) => setTranslate({ write }))} />
           </Row>
         </Group>
+        {/* In the open: where it is turned on isn't here. */}
+        <Text class="-mt-2 max-w-[560px] px-1 text-[12px] leading-[18px] text-muted-foreground">
+          {tr("Turn it on in a chat, with the translate button under its message field: that chat's messages are then translated before they go. Your own words stay in the chat. Commands go as typed.")}
+        </Text>
       </If>
     </>
   );
@@ -185,23 +189,33 @@ export function SendingNote(props: { id: string; draft: string; onOriginal: () =
 
 /** In a composer's footer: whether this session's messages are translated before they go. Off, one
  * press turns it on; on, the language they go in, and off again. */
-export function SendsIn(props: { id: string; short?: boolean }) {
+export function SendsIn(props: { id: string; short?: boolean; onChange: () => void }) {
+  // (The button and the menu take each other's place, and the keys would go with the one that left: back to the field.)
+  const turn = (on: boolean) => {
+    setSendsTranslated(props.id, on);
+    // One on its way translated stays in the field instead.
+    if (!on) cancelOut(props.id);
+    const back = props.onChange;
+    setTimeout(back, 0);
+  };
   return (
     <If when={translateSettings().engine}>
       <If
         when={sendsTranslated(props.id)}
-        else={<IconButton icon="translate" label="Translate My Messages" size="small" tone="muted" onPress={() => setSendsTranslated(props.id, true)} />}
+        else={<IconButton icon="translate" label="Translate My Messages" size="small" tone="muted" onPress={() => turn(true)} />}
       >
         <PickDown
+          on
+          keep
           icon="translate"
+          align="end"
           label={props.short ? "" : languageLabel(writeLanguage())}
           a11y={`Sends in ${languageLabel(writeLanguage())}. Change`}
           tooltip={`Your messages in this chat are sent in ${languageLabel(writeLanguage())}`}
           items={() => [
             { label: "Send messages in", disabled: true },
             ...LANGUAGES.map((l) => ({ label: l.label, checked: l.id === writeLanguage(), onSelect: () => setTranslate({ write: l.id }) })),
-            { type: "separator" as const },
-            { label: "Stop Translating My Messages", onSelect: () => setSendsTranslated(props.id, false) },
+            { label: "Stop Translating My Messages", always: true, onSelect: () => turn(false) },
           ]}
         />
       </If>

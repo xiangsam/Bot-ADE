@@ -122,6 +122,10 @@ export function originalOf(agent: string | undefined, id: string, text = ""): Se
   const x = id.startsWith("first:") ? sentSig()[agent]?.find((s) => sentBody(s.text) === sentBody(text)) : originals(agent).get(id);
   return x?.original ? x : undefined;
 }
+/** Those sent as typed a moment ago: kept with a translated one of the same words that soon follows, which could
+ * otherwise be taken for them. */
+let typedLately: { agent: string; at: number; text: string }[] = [];
+const LATELY_MS = 120_000;
 /** A message goes out: `original` when it goes translated. Earlier sends of the same words that no
  * row shows never got there, so they aren't taken for this one's. */
 export function noteSent(agent: string, text: string, original?: string, to = "", at = Date.now()) {
@@ -138,10 +142,14 @@ export function noteSent(agent: string, text: string, original?: string, to = ""
   const lost = same.filter((x) => before.has(x) || (whole && !shown.has(x) && x.at >= since));
   if (failed.length) at = Math.min(at, ...failed.map((p) => p.ms));
   // One sent as typed is noted too where it could be taken for a translated one.
-  if (original === undefined && ((!same.length && !untracked(() => sendsTranslated(agent))) || /^\s*[/!]/.test(text))) return;
+  typedLately = typedLately.filter((x) => at - x.at < LATELY_MS);
+  if (original === undefined && ((!same.length && !untracked(() => sendsTranslated(agent))) || /^\s*[/!]/.test(text))) return void typedLately.push({ agent, at, text });
   changes++;
   const one = { agent, at, text, original: original ?? "", to };
-  sentSig.update((m) => ({ ...m, [agent]: [...held.filter((x) => !lost.includes(x)), one] }));
+  const plain = typedLately.filter((x) => x.agent === agent && sentBody(x.text) === words).map((x) => ({ ...x, original: "", to: "" }));
+  typedLately = typedLately.filter((x) => !(x.agent === agent && sentBody(x.text) === words));
+  sentSig.update((m) => ({ ...m, [agent]: [...held.filter((x) => !lost.includes(x)), ...plain, one] }));
+  for (const x of plain) void core.call("translate.sent", x).catch(() => {});
   void core.call("translate.sent", { ...one, drop: lost.map((x) => x.at) }).catch(() => {});
 }
 
