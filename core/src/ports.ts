@@ -13,6 +13,8 @@ export interface Listening {
   /** The folder it runs in. */
   cwd?: string;
   pid?: number;
+  /** It is part of an installed Mac app. */
+  app?: true;
 }
 export interface WebPort {
   port: number;
@@ -45,17 +47,32 @@ export function parseLsof(text: string): { pid: number; command: string; names: 
   return out;
 }
 
+/** Whether a program is an app's own (WeChat, or a helper inside one), by its path. Python on a Mac is a
+ * `Python.app` too, and Xcode brings command line tools: those run what someone started. */
+export const isAppProgram = (path: string) => /\.app\/Contents\/(?!Developer\/)/.test(path) && !/\/Python\.app\/Contents\/MacOS\/[^/]+$/.test(path);
+
+/** `ps -o pid=,comm=`: each program's whole path. */
+export function parsePs(text: string): Map<number, string> {
+  return new Map(text.split("\n").flatMap((line) => {
+    const m = /^\s*(\d+)\s+(.+?)\s*$/.exec(line);
+    return m ? [[Number(m[1]), m[2]!] as const] : [];
+  }));
+}
+
 async function byLsof(): Promise<Listening[]> {
   const bin = lsofPath();
   if (!bin) return [];
   const procs = parseLsof(await run(bin, ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"]));
   if (!procs.length) return [];
-  const cwds = new Map(parseLsof(await run(bin, ["-a", "-d", "cwd", "-p", procs.map((p) => p.pid).join(","), "-F", "pcn"])).map((p) => [p.pid, p.names[0]]));
+  const pids = procs.map((p) => p.pid).join(",");
+  const [dirs, programs] = await Promise.all([run(bin, ["-a", "-d", "cwd", "-p", pids, "-F", "pcn"]), process.platform === "darwin" ? run("/bin/ps", ["-o", "pid=,comm=", "-p", pids]) : ""]);
+  const cwds = new Map(parseLsof(dirs).map((p) => [p.pid, p.names[0]]));
+  const paths = parsePs(programs);
   return procs.flatMap((p) =>
     p.names.flatMap((n) => {
       const at = n.lastIndexOf(":");
       const port = Number(n.slice(at + 1));
-      return port && loop(n.slice(0, at)) ? [{ port, command: p.command, cwd: cwds.get(p.pid), pid: p.pid }] : [];
+      return port && loop(n.slice(0, at)) ? [{ port, command: p.command, cwd: cwds.get(p.pid), pid: p.pid, ...(isAppProgram(paths.get(p.pid) ?? "") ? { app: true as const } : {}) }] : [];
     }),
   );
 }
@@ -134,7 +151,8 @@ const SERVICE = new Set([1234, 1433, 1521, 2375, 2376, 3306, 3389, 4317, 4318, 5
 export const isService = (port: number) => port < 1024 || SERVICE.has(port);
 
 /** The ports worth offering to an agent in `cwd`: its project's servers, then others' (never the
- * system's own services, which run in no folder, nor this core's). */
+ * system's own services, which run in no folder, nor this core's, nor what an installed app keeps open for
+ * itself: WeChat's ports are no pages). */
 export function webPorts(all: Listening[], cwd: string, own = process.pid): WebPort[] {
   const root = real(cwd);
   const seen = new Map<number, WebPort>();
@@ -144,7 +162,7 @@ export function webPorts(all: Listening[], cwd: string, own = process.pid): WebP
     // (A project at "/" would own everything.)
     const project = !!dir && root !== sep && (dir === root || dir.startsWith(root + sep));
     const published = /docker|orbstack|podman|vpnkit/i.test(l.command ?? "");
-    if (!project && !published && (!dir || dir === sep || l.port < 1024)) continue;
+    if (!project && !published && (l.app || !dir || dir === sep || l.port < 1024)) continue;
     if (seen.get(l.port)?.project) continue;
     seen.set(l.port, { port: l.port, ...(l.command ? { command: l.command } : {}), ...(project ? { project: true as const } : dir && dir !== sep ? { folder: basename(dir) } : {}) });
   }

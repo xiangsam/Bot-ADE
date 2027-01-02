@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
-import { answers, listening, parseLsof, parseProcNet, webPorts } from "../src/ports.ts";
+import { answers, isAppProgram, listening, parseLsof, parseProcNet, parsePs, webPorts } from "../src/ports.ts";
 import { Pages } from "../src/pages.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "ade-pages-"));
@@ -96,6 +96,28 @@ test("the agent's project comes first; system services and this core are left ou
     { port: 4444 },
   ];
   assert.deepEqual(webPorts(all, root, 77).map((p) => [p.port, !!p.project]), [[3000, true], [5173, true], [8080, false]]);
+});
+
+test("what an installed app keeps open for itself isn't offered; Docker's, Python's and the project's own are", () => {
+  const ps = parsePs("  10 /Applications/WeChat.app/Contents/MacOS/WeChat\n11 /Applications/AdsPower Global.app/Contents/Frameworks/AdsPower Global Helper.app/Contents/MacOS/AdsPower Global Helper\n\n");
+  assert.deepEqual([...ps.keys()], [10, 11]);
+  for (const x of [...ps.values(), "/Applications/Alma.app/Contents/Resources/alma-server/go/alma-server"]) assert.equal(isAppProgram(x), true, x);
+  for (const x of [
+    "",
+    "node",
+    "/Users/me/.opencode/bin/opencode",
+    "/opt/homebrew/Cellar/python@3.13/3.13.1/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python",
+    "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python",
+    "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
+  ]) assert.equal(isAppProgram(x), false, x);
+  const app = true as const;
+  const all = [
+    { port: 14013, command: "WeChat", cwd: join(dir, "Data"), pid: 1, app },
+    { port: 8080, command: "com.docker.backend", cwd: "/", pid: 2, app },
+    { port: 8000, command: "Python", cwd: dir, pid: 3 },
+    { port: 3000, command: "Electron", cwd: root, pid: 4, app },
+  ];
+  assert.deepEqual(webPorts(all, root, 77).map((p) => [p.port, !!p.project]), [[3000, true], [8000, false], [8080, false]]);
 });
 
 test("a server of this machine is found and answers", async () => {
