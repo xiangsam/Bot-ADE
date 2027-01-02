@@ -54,6 +54,10 @@ core.call = (async (m: string, p: any = {}) => {
     const text = /^(继续|接着做|Continue)$/.test(p.text) ? "Continue" : `${p.to}: ${p.text}`;
     return { text };
   }
+  if (m === "agents.create" && down) {
+    await new Promise((r) => setTimeout(r, (state as any).slowCreate ?? 200));
+    throw new Error("No answer.");
+  }
   if (m === "agents.send" && down) {
     await new Promise((r) => setTimeout(r, 200));
     throw new Error("No answer.");
@@ -99,6 +103,7 @@ Promise.all([import("../src/store"), import("../src/translate"), import("../src/
             <Text class="text-[1px] opacity-0">{`made: ${JSON.stringify(calls().filter((c) => c.m === "agents.create").map((c) => [c.p.cwd, c.p.prompt, c.p.files ?? []]))}`}</Text>
             <Text class="text-[1px] opacity-0">{`field: ${JSON.stringify([store.emptyDraft(), store.attachmentsOf(store.NEW_DRAFT).map((f) => f.name)])}`}</Text>
             <Text class="text-[1px] opacity-0">{`took: ${took()}`}</Text>
+            <Text class="text-[1px] opacity-0">{`starting: ${store.startingNew()}`}</Text>
             <Text class="text-[1px] opacity-0">{`draft: ${store.draftOf("a1")}`}</Text>
             <Text class="text-[1px] opacity-0">{`saved: ${JSON.stringify(store.settings().translate ?? null)}`}</Text>
             <Control label="Do login" run={() => (store.closeSettings(), store.select("a1"))} />
@@ -109,7 +114,9 @@ Promise.all([import("../src/store"), import("../src/translate"), import("../src/
             <Control label="Do slow start" run={() => void ((state as any).slowCreate = 1200)} />
             <Control label="Do inbox" run={() => (play.bot(), emit("agents", { agents: (state.agents = state.agents.map((a) => (a.id === "bot" ? { ...a, thread: { kind: "general" } } : a))), full: true }), play.round(), setTimeout(() => store.select("bot"), 50))} />
             <Control label="Do engine" run={() => on({})} />
-            <Control label="Do sending" run={() => on({ autoSend: true })} />
+            <Control label="Do sending" run={() => (on({}), ["a1", "bot", store.NEW_DRAFT].forEach((id) => translate.setSendsTranslated(id, true)))} />
+            <Control label="Do other" run={() => (store.closeSettings(), store.select("buildbox:b1"))} />
+            <Control label="Do usage" run={() => emit("agents", { agents: (state.agents = state.agents.map((a) => (a.id === "a1" ? { ...a, usage: { context: 84_000, window: 200_000, model: "claude-opus-5-5" } } : a))), full: true })} />
             <Control label="Do reading" run={() => on({ autoRead: now - 3600_000 })} />
             <Control label="Do engine up" run={() => void (up = true)} />
             <Control label="Do go back" run={() => void store.rewindTo("a1", store.chatOf("a1").filter((it) => it.kind === "user").at(-1)!.id)} />

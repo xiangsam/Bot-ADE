@@ -110,6 +110,219 @@ test("a new agent's first message goes translated", async () => {
   expect(readout(app, "create")).toEqual(["English: 加个深色模式"]);
 });
 
+test("each session has its own switch: off at first, on in the one it is pressed in, and off again", async () => {
+  const app = await start("Do engine");
+  await inChat(app);
+  await say(app, "先不翻译");
+  await app.waitUntil(() => readout(app, "sends").length === 1);
+  expect([readout(app, "sends"), readout(app, "asks")]).toEqual([["先不翻译"], []]);
+  await app.press("label:Translate My Messages");
+  await app.waitFor("label:Sends in English. Change");
+  expect(readout(app, "saved").sessions).toEqual(["a1"]);
+  await say(app, "修一下登录");
+  await app.waitUntil(() => [...readout(app, "sends"), ...readout(app, "asks")].length >= 2);
+  // Another one's, here on another machine, go as typed.
+  await app.press("Do other");
+  await app.waitFor("label:Translate My Messages");
+  await say(app, "也不翻译");
+  await app.waitUntil(() => readout(app, "sends").includes("也不翻译") || readout(app, "to").includes("buildbox:b1"));
+  expect(readout(app, "asks")).toEqual(["send English: 修一下登录"]);
+  await app.press("Do login");
+  await app.waitFor("label:Sends in English. Change");
+  await app.press("label:Sends in English. Change");
+  await app.press("text:Stop Translating My Messages");
+  await app.waitFor("label:Translate My Messages");
+  expect(readout(app, "saved").sessions).toEqual([]);
+});
+
+test("a new agent keeps the choice it was started with; the next one starts with it off", async () => {
+  const app = await start("Do engine");
+  await app.press("Do new");
+  await app.waitFor("text:What should we work on?");
+  await app.press("label:Translate My Messages");
+  await app.type("First message for Claude Code", "加个深色模式");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => readout(app, "create").length === 1);
+  expect(readout(app, "create")).toEqual(["English: 加个深色模式"]);
+  await app.waitUntil(() => readout(app, "saved").sessions?.length === 1);
+  await app.waitFor("label:Sends in English. Change");
+  await app.press("Do new");
+  await app.waitFor("text:What should we work on?");
+  await app.waitFor("label:Translate My Messages");
+});
+
+test("a new agent's choice is the one showing when it has started; another screen opened meanwhile has its own", async () => {
+  const sessions = (app: App) => readout(app, "saved").sessions ?? [];
+  const begin = async (on: boolean) => {
+    const app = await start("Do engine");
+    await app.press("Do new app");
+    await app.waitFor("text:What should we work on?");
+    if (on) await app.press("label:Translate My Messages");
+    await app.type("First message for Claude Code", "My draft");
+    await app.press("Do slow start");
+    await app.press("label:Start Claude Code");
+    await app.wait(100);
+    return app;
+  };
+  // Turned on while it starts.
+  const late = await begin(false);
+  await late.press("label:Translate My Messages");
+  await late.waitUntil(() => sessions(late).length === 1);
+  expect(readout(late, "create")).toEqual(["My draft"]);
+  await late.press("Do new");
+  await late.waitFor("label:Translate My Messages");
+  // On, and another screen while it starts: that one is off and stays so.
+  const two = await begin(true);
+  await two.press("Do ask blog");
+  await two.waitFor("label:Translate My Messages");
+  await two.waitUntil(() => sessions(two).length === 1);
+  await two.wait(200);
+  expect(two.count("label:Translate My Messages")).toBe(1);
+  expect(readout(two, "create")).toEqual(["English: My draft"]);
+});
+
+test("a start that fails: its words come back with how they go, wherever they come back to", async () => {
+  const OFF = "label:Translate My Messages", ON = "label:Sends in English. Change";
+  const begin = async (then?: string) => {
+    const app = await start("Do engine");
+    await app.press("Do new app");
+    await app.waitFor("text:What should we work on?");
+    await app.press(OFF);
+    await app.type("First message for Claude Code", "第一个");
+    await app.press("Do slow start");
+    await app.press("Do fail");
+    await app.press("label:Start Claude Code");
+    await app.wait(100);
+    if (then) await app.press(then);
+    return app;
+  };
+  const done = (app: App) => app.waitUntil(() => app.texts().includes("starting: false"), { timeout: 6000 });
+  // New Agent again meanwhile: the field is still that message's.
+  const again = await begin("Do new app");
+  await done(again);
+  expect([readout(again, "field")[0], again.count(ON)]).toEqual(["第一个", 1]);
+  // A request meanwhile: it goes as typed, and the words set aside keep their choice.
+  const ask = await begin("Do ask blog");
+  await ask.waitFor(OFF);
+  await done(ask);
+  expect([readout(ask, "field")[0], ask.count(OFF)]).toEqual(["[create] blog map", 1]);
+  await ask.press("Do new app");
+  await ask.waitUntil(() => readout(ask, "field")[0] === "第一个");
+  await ask.waitFor(ON);
+});
+
+test("words typed while an agent starts keep the switch they are typed under", async () => {
+  const app = await start("Do engine");
+  await app.press("Do new app");
+  await app.waitFor("text:What should we work on?");
+  await app.press("label:Translate My Messages");
+  await app.type("First message for Claude Code", "第一个");
+  await app.press("Do slow start");
+  await app.press("label:Start Claude Code");
+  await app.waitFor("text:Translating to English…");
+  await app.waitUntil(() => !app.texts().includes("Translating to English…"), { timeout: 6000 });
+  await app.press("Do new app");
+  await app.type("First message for Claude Code", "第二个");
+  await app.waitUntil(() => readout(app, "saved").sessions?.length === 1, { timeout: 6000 });
+  await app.waitUntil(() => app.texts().includes("starting: false"));
+  await app.press("Do new");
+  await app.waitFor("label:Sends in English. Change");
+  expect(readout(app, "field")[0]).toContain("第二个");
+});
+
+test("a request's own switch: turned on and off there, the first message still goes translated", async () => {
+  const OFF = "label:Translate My Messages", ON = "label:Sends in English. Change";
+  const app = await start("Do engine");
+  await app.press("Do new app");
+  await app.waitFor("text:What should we work on?");
+  await app.press(OFF);
+  await app.type("First message for Claude Code", "第一个");
+  await app.press("Do hold");
+  await app.press("label:Start Claude Code");
+  await app.waitFor("text:Translating to English…");
+  await app.press("Do ask blog");
+  await app.waitFor(OFF);
+  await app.press(OFF);
+  await app.press(ON);
+  await app.press("text:Stop Translating My Messages");
+  await app.waitFor(OFF);
+  await app.press("Do let go");
+  await app.waitUntil(() => readout(app, "create").length === 1, { timeout: 6000 });
+  expect(readout(app, "create")).toEqual(["English: 第一个"]);
+  await app.waitUntil(() => readout(app, "saved").sessions?.length === 1);
+  expect(app.count(OFF)).toBe(1);
+});
+
+test("one sent as typed that failed isn't told from the translated one that follows", async () => {
+  const app = await start("Do engine");
+  await inChat(app);
+  await app.press("Do fail");
+  await say(app, "Continue");
+  await app.waitFor("text:Not sent");
+  await app.press("Do fail");
+  await app.press("Do clear");
+  await app.press("label:Translate My Messages");
+  await say(app, "继续");
+  await app.waitUntil(() => readout(app, "sends").length === 1, { timeout: 6000 });
+  await app.wait(700);
+  expect(app.texts()).toContain("继续");
+  expect(app.texts()).not.toContain("Continue");
+});
+
+test("the switch is never cut off: a narrow row with the context meter, off and on", async () => {
+  for (const width of [380, 420, 480, 560]) {
+    const app = await start("Do engine");
+    await inChat(app);
+    await app.press("Do usage");
+    await app.waitUntil(() => app.texts().includes("42%"));
+    // (Its controls need the room, the chat doesn't.)
+    await app.setViewport(width, 860);
+    for (const label of ["label:Translate My Messages", "label:Sends in English. Change"]) {
+      if (label.includes("Sends")) await app.press("label:Translate My Messages");
+      await app.waitFor(label);
+      await app.wait(100);
+      const at = (s: string) => app.layout(s)!;
+      // (The mode's glyph shows too; its chevron may not, where there is least room.)
+      const [me, send, mode] = [at(label), at("label:Send"), at("label:Default permissions. Change")];
+      expect([width, me.width >= 24, me.x + me.width <= send.x, mode.x + 24 <= me.x]).toEqual([width, true, true, true]);
+    }
+  }
+});
+
+test("turned on or off, the field has the keys; turned off while one is translated, it stays in the field", async () => {
+  const app = await start("Do engine");
+  await inChat(app);
+  await app.type("Message", "等 [hang]");
+  await app.press("label:Translate My Messages");
+  await app.wait(50);
+  await app.keyboard.press("enter");
+  await app.waitFor("text:Translating to English…");
+  await app.press("label:Sends in English. Change");
+  await app.press("text:Stop Translating My Messages");
+  await app.waitFor("label:Translate My Messages");
+  await app.waitUntil(() => !app.texts().includes("Translating to English…"));
+  expect([readout(app, "sends"), app.texts().includes("draft: 等 [hang]")]).toEqual([[], true]);
+  await app.wait(400);
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => readout(app, "sends").length === 1);
+  expect(readout(app, "sends")).toEqual(["等 [hang]"]);
+});
+
+test("the same word as typed, then translated right after: each bubble keeps its own", async () => {
+  const app = await start("Do engine");
+  await inChat(app);
+  await say(app, "Continue");
+  await app.waitUntil(() => readout(app, "sends").length === 1);
+  await app.press("label:Translate My Messages");
+  await say(app, "继续");
+  await app.waitUntil(() => [...readout(app, "asks")].length === 1);
+  await app.wait(2500);
+  await app.press("Do rest");
+  await app.wait(700);
+  const rows = app.texts().filter((t) => t === "Continue" || t === "继续");
+  expect(rows).toEqual(["Continue", "继续"]);
+});
+
 test("another request opened while the first is translated or starts: each keeps its own place, text and files", async () => {
   for (const when of ["translating", "starting"]) {
     const app = await start(when === "translating" ? "Do sending" : "Do new app");

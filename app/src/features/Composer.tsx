@@ -97,7 +97,7 @@ import { splitQuote, withQuote } from "../lib/quotes";
 import { recommendedAnswer } from "../lib/decisions";
 import { decides } from "../lib/report";
 import { answering, answerSent, AsksStrip } from "./Report";
-import { cancelOut, clearOut, noteSent, originalOf, translateOut, translatesOut, translatingOut } from "../translate";
+import { cancelOut, clearOut, engineSet, noteSent, originalOf, translateOut, translatesOut, translatingOut } from "../translate";
 import { SendingNote, SendsIn } from "./Translation";
 import { promptHistory, recallKeyApplies, recallStep } from "../lib/history";
 import { isLargePaste, pasteFileName, pasteLabel } from "../lib/paste";
@@ -653,6 +653,8 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
   const narrow = () => footerWidth() < 680;
   /** Beside a pane in a small window: the model keeps its name, the rest are glyphs (Hand Over is in the ⋯ menu). */
   const tiny = () => footerWidth() < 420;
+  /** The same with the translate button in the row: the others move closer. */
+  const tight = () => tiny() && engineSet();
   const translating = () => !!translatingOut(props.agent.id);
   const canSend = () => hasContent() && !uploading() && !offline() && !translating();
   // Stop only while nothing waits to be sent: an upload in progress keeps it a (disabled) Send.
@@ -669,7 +671,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     if (!task) return void toast("Say what the swarm should do: /swarm <task>", "info");
     if (busy()) return void toast("Wait until this turn ends, then start the swarm.", "info");
     let words = task, sentIn: string | undefined;
-    if (!original && translatesOut(task)) {
+    if (!original && translatesOut(id, task)) {
       const said = await translateOut(id, task, () => attachmentsOf(id).every((f) => f.path), typed);
       const now = agentById(id);
       if (!said || draftOf(id).trim() !== typed || !now) return;
@@ -690,7 +692,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     setDraft(id, now ? `${typed}\n${now}` : typed);
     restoreAttachments(id, sent);
   };
-  /** `original`: as typed, whatever Settings ▸ Translation says (its translation failed). */
+  /** `original`: as typed, though this session's messages are translated (this one's translation failed). */
   const send = async (original = false) => {
     if (!canSend()) return;
     // The composer stays mounted across agents: a failed send goes back to the agent it was for.
@@ -704,7 +706,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     const title = agentById(id)?.title || "the agent";
     let words = typed;
     let sentIn: string | undefined;
-    if (!original && props.agent.provider !== "shell" && translatesOut(typed)) {
+    if (!original && props.agent.provider !== "shell" && translatesOut(id, typed)) {
       // It waits in the field, locked, until its translation is here; one that fails stays there.
       const said = await translateOut(id, typed, () => attachmentsOf(id).every((f) => f.path));
       // (Cancelled, failed, or the draft was taken away meanwhile: nothing to send.)
@@ -1116,7 +1118,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
       {/* The footer, as in Alma: what runs it on the left, how full it is and send on the right. */}
       <View class="h-[36px] flex-row items-center gap-2 pl-1.5 pr-1.5" onLayout={(e) => footerWidth.set(Math.round(e.bounds.size.width))}>
         {/* What runs it gives way in a narrow window; the meter and Send keep their place. */}
-        <View class="min-w-0 flex-1 flex-row items-center gap-2 overflow-hidden">
+        <View class={`min-w-0 flex-1 flex-row items-center overflow-hidden ${tight() ? "gap-1" : "gap-2"}`}>
         {/* The Open panel picks this Mac's files: a remote agent takes them dropped or pasted. */}
         <If when={capsOf(props.agent.id).pickers}>
           <IconButton
@@ -1171,10 +1173,6 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
             items={() => offlineInert(offline(), modeMenu(props.agent))}
           />
         </If>
-        {/* What it is sent in, while messages are translated. */}
-        <If when={props.agent.provider !== "shell"}>
-          <SendsIn short={narrow()} />
-        </If>
         {/* Hand it over to Shepherd ("托管"), or see that it is: writing to it takes it back. */}
         <If when={!props.agent.role && props.agent.provider !== "shell" && !tiny()}>
           <View
@@ -1192,9 +1190,14 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
           </View>
         </If>
         </View>
+        {/* Whether this session's messages are translated before they go, and into what. Never cut off: while it is
+            on, this is where it says so and is turned off. */}
+        <If when={props.agent.provider !== "shell"}>
+          <SendsIn id={props.agent.id} draft={draft()} short={narrow()} onChange={() => input?.focus()} />
+        </If>
         <If when={props.agent.usage}>
           <View class="shrink-0">
-            <ContextMeter usage={props.agent.usage!} />
+            <ContextMeter usage={props.agent.usage!} brief={tight()} />
           </View>
         </If>
         <BaseButton

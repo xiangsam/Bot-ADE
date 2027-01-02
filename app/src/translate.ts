@@ -5,8 +5,8 @@ import { signal, untracked } from "nsh";
 import { core } from "./lib/core";
 import { language, tr } from "./lib/i18n";
 import { isBoardItem } from "./lib/swarms";
-import { bindSent, sentBody, type Sent } from "./lib/sent";
-import { chatHeld, chatOf, earlierCount, isRemote, agentById, laterCount, openSettings, pendingSendsOf, queuedOf, setSetting, settings, toast } from "./store";
+import { bindSent, sentBody, type Said, type Sent } from "./lib/sent";
+import { chatHeld, chatOf, earlierCount, isRemote, agentById, laterCount, NEW_DRAFT, openSettings, pendingSendsOf, queuedOf, setSetting, settings, toast } from "./store";
 
 export type TranslateEngine = "openrouter" | "server" | "claude";
 export interface TranslateSettings {
@@ -19,8 +19,9 @@ export interface TranslateSettings {
   write?: string;
   /** Finished replies are translated by themselves, those from this time (ms) on. */
   autoRead?: number;
-  /** Messages are translated before they go. */
-  autoSend?: boolean;
+  /** The sessions whose messages are translated before they go (turned on in each one's composer),
+   * the latest last. */
+  sessions?: string[];
 }
 /** As the core is asked for them, and as they name themselves. */
 export const LANGUAGES: { id: string; label: string }[] = [
@@ -43,6 +44,17 @@ export const setTranslate = (p: Partial<TranslateSettings>) => setSetting("trans
 export const readLanguage = () => conf().read ?? (language() === "zh" ? "Simplified Chinese" : "English");
 export const writeLanguage = () => conf().write ?? "English";
 export const engineSet = () => !!conf().engine;
+
+/** New Agent's own choice, until what it starts has it. */
+const newSends = signal(false);
+const SESSIONS_MAX = 500;
+/** Whether this session's messages are translated before they go: each has its own switch, off at first. */
+export const sendsTranslated = (id: string): boolean => (id === NEW_DRAFT ? newSends() : !!conf().sessions?.includes(id));
+export function setSendsTranslated(id: string, on: boolean) {
+  if (id === NEW_DRAFT) return void newSends.set(on);
+  const rest = (untracked(conf).sessions ?? []).filter((x) => x !== id);
+  setTranslate({ sessions: on ? [...rest, id].slice(-SESSIONS_MAX) : rest });
+}
 
 // ---- the key and what sent messages said ---------------------------------------------------------
 
@@ -81,6 +93,14 @@ export function setTranslateKey(engine: "openrouter" | "server", key: string) {
 }
 
 const NONE: ReadonlyMap<string, Sent> = new Map();
+/** An agent's messages from the user: its rows, those being sent and those that wait. */
+const saidOf = (agent: string): Said[] => [
+  ...chatOf(agent).flatMap((it) => (it.kind === "user" && !isBoardItem(it) ? [{ id: it.id, text: it.text, ms: Date.parse(it.ts ?? ""), images: !!it.images || !!it.imagePaths?.length }] : [])),
+  ...pendingSendsOf(agent).map((p) => ({ id: p.key, text: p.text, ms: p.ms, images: p.paths.length > 0 })),
+  ...queuedOf(agent).map((q) => ({ id: q.key, text: q.text, ms: q.ms, images: q.images.length > 0 })),
+];
+/** Another machine's clock may be off. */
+const slackOf = (agent: string) => (isRemote(untracked(() => agentById(agent))) ? 90_000 : 3000);
 const bound = new Map<string, { from: unknown[]; map: ReadonlyMap<string, Sent> }>();
 /** An agent's translated messages, by the id of the chat row, the queued row or the bubble on its way. */
 function originals(agent: string): ReadonlyMap<string, Sent> {
@@ -92,12 +112,8 @@ function originals(agent: string): ReadonlyMap<string, Sent> {
   const items = chatOf(agent);
   const map = bindSent(
     sent,
-    [
-      ...items.flatMap((it) => (it.kind === "user" && !isBoardItem(it) ? [{ id: it.id, text: it.text, ms: Date.parse(it.ts ?? ""), images: !!it.images || !!it.imagePaths?.length }] : [])),
-      ...pendingSendsOf(agent).map((p) => ({ id: p.key, text: p.text, ms: p.ms, images: p.paths.length > 0 })),
-      ...queuedOf(agent).map((q) => ({ id: q.key, text: q.text, ms: q.ms, images: q.images.length > 0 })),
-    ],
-    isRemote(untracked(() => agentById(agent))) ? 90_000 : 3000,
+    saidOf(agent),
+    slackOf(agent),
     earlierCount(agent) > 0 ? Date.parse(items.find((it) => it.ts)?.ts ?? "") || 0 : 0,
   );
   bound.set(agent, { from, map });
@@ -110,6 +126,10 @@ export function originalOf(agent: string | undefined, id: string, text = ""): Se
   const x = id.startsWith("first:") ? sentSig()[agent]?.find((s) => sentBody(s.text) === sentBody(text)) : originals(agent).get(id);
   return x?.original ? x : undefined;
 }
+/** Those sent as typed a moment ago: kept with a translated one of the same words that soon follows, which could
+ * otherwise be taken for them. */
+let typedLately: { agent: string; at: number; text: string }[] = [];
+const LATELY_MS = 120_000;
 /** A message goes out: `original` when it goes translated. Earlier sends of the same words that no
  * row shows never got there, so they aren't taken for this one's. */
 export function noteSent(agent: string, text: string, original?: string, to = "", at = Date.now()) {
@@ -126,10 +146,17 @@ export function noteSent(agent: string, text: string, original?: string, to = ""
   const lost = same.filter((x) => before.has(x) || (whole && !shown.has(x) && x.at >= since));
   if (failed.length) at = Math.min(at, ...failed.map((p) => p.ms));
   // One sent as typed is noted too where it could be taken for a translated one.
-  if (original === undefined && ((!same.length && !untracked(conf).autoSend) || /^\s*[/!]/.test(text))) return;
+  typedLately = typedLately.filter((x) => at - x.at < LATELY_MS);
+  if (original === undefined && ((!same.length && !untracked(() => sendsTranslated(agent))) || /^\s*[/!]/.test(text))) return void typedLately.push({ agent, at, text });
   changes++;
   const one = { agent, at, text, original: original ?? "", to };
-  sentSig.update((m) => ({ ...m, [agent]: [...held.filter((x) => !lost.includes(x)), one] }));
+  // (Only those that got there: one that failed, or was taken out of the queue, has no message to be told from.)
+  const typed = typedLately.filter((x) => x.agent === agent && sentBody(x.text) === words && !failed.some((p) => Math.abs(p.ms - x.at) < 2000)).map((x) => ({ ...x, original: "", to: "" }));
+  const there = whole && typed.length ? new Set(untracked(() => bindSent(typed, saidOf(agent).filter((m) => !failed.some((p) => p.key === m.id)), slackOf(agent))).values()) : undefined;
+  const plain = there ? typed.filter((x) => there.has(x)) : typed;
+  typedLately = typedLately.filter((x) => !(x.agent === agent && sentBody(x.text) === words));
+  sentSig.update((m) => ({ ...m, [agent]: [...held.filter((x) => !lost.includes(x)), ...plain, one] }));
+  for (const x of plain) void core.call("translate.sent", x).catch(() => {});
   void core.call("translate.sent", { ...one, drop: lost.map((x) => x.at) }).catch(() => {});
 }
 
@@ -259,11 +286,14 @@ export const outFailure = (id: string, draft: string) => {
   return o?.failed && o.text === draft.trim() ? o : undefined;
 };
 export const clearOut = (id: string) => out(id, undefined);
-/** The message stays in the field, not sent. */
-export const cancelOut = (id: string) => untracked(outgoing)[id]?.cancel?.();
+/** The message stays in the field, not sent. `draft`: only when it is this one. */
+export const cancelOut = (id: string, draft?: string) => {
+  const o = untracked(outgoing)[id];
+  if (o && (draft === undefined || o.text === draft.trim())) o.cancel?.();
+};
 /** Whether this message is translated before it goes: not a command or a shell line ("/tmp/a is
  * broken" is neither). */
-export const translatesOut = (text: string) => !!conf().engine && !!conf().autoSend && !!text.trim() && !/^\s*(?:!|\/[\w:-]*(?:\s|$))/.test(text);
+export const translatesOut = (id: string, text: string) => !!conf().engine && sendsTranslated(id) && !!text.trim() && !/^\s*(?:!|\/[\w:-]*(?:\s|$))/.test(text);
 
 /** The user's words in the language they are sent in (`to`: unset when they were in it already);
  * undefined when it failed or was cancelled: then it isn't sent. `ready`: it waits for this too (a

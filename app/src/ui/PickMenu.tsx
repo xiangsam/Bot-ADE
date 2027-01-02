@@ -313,7 +313,7 @@ export function PickDown(props: {
   icon?: IconName;
   tooltip?: string;
   keep?: boolean;
-  /** Its words in the accent: it is set to something other than usual (a filter that is on). */
+  /** Its words and icon in the accent: it is set to something other than usual (a filter that is on). */
   on?: boolean;
   /** At a row's trailing edge: the chevron lines up with the rows above and below, and the list opens under it. */
   flush?: boolean;
@@ -365,7 +365,7 @@ export function PickDown(props: {
             <ProviderGlyph provider={props.glyph!} size={12} active />
           </If>
           <If when={props.icon}>
-            <Icon name={props.icon!} size={13} tint={tint("muted-foreground")} />
+            <Icon name={props.icon!} size={13} tint={tint(props.on ? "primary" : "muted-foreground")} />
           </If>
           <If when={props.label}>
             <Text class={`shrink text-[12px] ${props.on ? "font-medium text-primary" : "text-muted-foreground"}`} style={{ numberOfLines: 1 }}>

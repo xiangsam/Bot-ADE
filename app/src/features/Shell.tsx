@@ -246,7 +246,7 @@ export function EmptyState() {
       // Its message stays in the field until its translation is here; one that fails starts nothing.
       // First of all: the files and choices below are then taken as they show when it goes.
       const lostFiles = failedAttachments(NEW_DRAFT);
-      const said: { text: string; to?: string } | undefined = shell || original || !translatesOut(prompt) ? { text: prompt } : await translateOut(NEW_DRAFT, prompt, () => !same() || !uploading(), typedText);
+      const said: { text: string; to?: string } | undefined = shell || original || !translatesOut(NEW_DRAFT, prompt) ? { text: prompt } : await translateOut(NEW_DRAFT, prompt, () => !same() || !uploading(), typedText);
       if (!said) return;
       if (swarm && !swarmsOn(same() ? machine() : pressed.p.machine)) return void toast(noSwarmsText(same() ? machine() : pressed.p.machine), "info");
       if (same() && failedAttachments(NEW_DRAFT) !== lostFiles) {
@@ -269,7 +269,7 @@ export function EmptyState() {
       const extra = { images: first.images.length ? first.images : undefined, files: there.filter((f) => !f.image && f.path).map((f) => f.path!) };
       const a = swarm ? await createSwarm({ ...p, ...extra }, first.text, JSON.stringify([p, prompt, sent.map((f) => f.path)])) : await createAgent({ ...p, prompt: shell ? undefined : first.text || undefined, images: first.images.length ? first.images : undefined, files: there.filter((f) => !f.image && f.path).map((f) => f.path!) }, { select: false });
       settled = true;
-      still = settle(!!a, went);
+      still = settle(a?.id, went);
       if (a) at_?.started?.(a.id, first.text), startPlaceUsed(opener);
       if (a && said.to) noteSent(a.id, said.text, prompt, said.to, at);
       // Gone to another agent while it started: they stay there.
@@ -280,7 +280,7 @@ export function EmptyState() {
       if (a && !shell && still) startAskSent();
       if (a && swarm) again() || setNewAsSwarm(false);
     } finally {
-      if (!settled) settle(false, went);
+      if (!settled) settle(undefined, went);
       busy.set(false);
     }
   };
@@ -436,12 +436,12 @@ export function EmptyState() {
             <If when={provider() !== "shell" && efforts().length > 0}>
               <PickDown icon="bars" label={effortText()} a11y={`Effort: ${effortText() || "Default"}. Change`} tooltip={effortText() ? undefined : "Effort: Default"} items={effortItems} />
             </If>
-            <If when={provider() !== "shell"}>
-              <SendsIn short={footerWidth() < 680} />
-            </If>
             <View class="min-w-0 flex-1" />
             {/* Never squeezed: the pull-downs truncate first. */}
             <View class="shrink-0 flex-row items-center gap-1">
+            <If when={provider() !== "shell"}>
+              <SendsIn id={NEW_DRAFT} draft={text()} short={footerWidth() < 680} onChange={() => field?.focus()} />
+            </If>
             <If when={canSwarm() || cannot()}>
               <IconButton
                 icon="swarm"
