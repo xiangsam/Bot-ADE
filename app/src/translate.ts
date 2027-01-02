@@ -6,7 +6,7 @@ import { core } from "./lib/core";
 import { language, tr } from "./lib/i18n";
 import { isBoardItem } from "./lib/swarms";
 import { bindSent, sentBody, type Sent } from "./lib/sent";
-import { chatHeld, chatOf, earlierCount, isRemote, agentById, laterCount, openSettings, pendingSendsOf, queuedOf, setSetting, settings, toast } from "./store";
+import { chatHeld, chatOf, earlierCount, isRemote, agentById, laterCount, NEW_DRAFT, openSettings, pendingSendsOf, queuedOf, setSetting, settings, toast } from "./store";
 
 export type TranslateEngine = "openrouter" | "server" | "claude";
 export interface TranslateSettings {
@@ -19,8 +19,9 @@ export interface TranslateSettings {
   write?: string;
   /** Finished replies are translated by themselves, those from this time (ms) on. */
   autoRead?: number;
-  /** Messages are translated before they go. */
-  autoSend?: boolean;
+  /** The sessions whose messages are translated before they go (turned on in each one's composer),
+   * the latest last. */
+  sessions?: string[];
 }
 /** As the core is asked for them, and as they name themselves. */
 export const LANGUAGES: { id: string; label: string }[] = [
@@ -43,6 +44,17 @@ export const setTranslate = (p: Partial<TranslateSettings>) => setSetting("trans
 export const readLanguage = () => conf().read ?? (language() === "zh" ? "Simplified Chinese" : "English");
 export const writeLanguage = () => conf().write ?? "English";
 export const engineSet = () => !!conf().engine;
+
+/** New Agent's own choice, until what it starts has it. */
+const newSends = signal(false);
+const SESSIONS_MAX = 500;
+/** Whether this session's messages are translated before they go: each has its own switch, off at first. */
+export const sendsTranslated = (id: string): boolean => (id === NEW_DRAFT ? newSends() : !!conf().sessions?.includes(id));
+export function setSendsTranslated(id: string, on: boolean) {
+  if (id === NEW_DRAFT) return void newSends.set(on);
+  const rest = (untracked(conf).sessions ?? []).filter((x) => x !== id);
+  setTranslate({ sessions: on ? [...rest, id].slice(-SESSIONS_MAX) : rest });
+}
 
 // ---- the key and what sent messages said ---------------------------------------------------------
 
@@ -126,7 +138,7 @@ export function noteSent(agent: string, text: string, original?: string, to = ""
   const lost = same.filter((x) => before.has(x) || (whole && !shown.has(x) && x.at >= since));
   if (failed.length) at = Math.min(at, ...failed.map((p) => p.ms));
   // One sent as typed is noted too where it could be taken for a translated one.
-  if (original === undefined && ((!same.length && !untracked(conf).autoSend) || /^\s*[/!]/.test(text))) return;
+  if (original === undefined && ((!same.length && !untracked(() => sendsTranslated(agent))) || /^\s*[/!]/.test(text))) return;
   changes++;
   const one = { agent, at, text, original: original ?? "", to };
   sentSig.update((m) => ({ ...m, [agent]: [...held.filter((x) => !lost.includes(x)), one] }));
@@ -263,7 +275,7 @@ export const clearOut = (id: string) => out(id, undefined);
 export const cancelOut = (id: string) => untracked(outgoing)[id]?.cancel?.();
 /** Whether this message is translated before it goes: not a command or a shell line ("/tmp/a is
  * broken" is neither). */
-export const translatesOut = (text: string) => !!conf().engine && !!conf().autoSend && !!text.trim() && !/^\s*(?:!|\/[\w:-]*(?:\s|$))/.test(text);
+export const translatesOut = (id: string, text: string) => !!conf().engine && sendsTranslated(id) && !!text.trim() && !/^\s*(?:!|\/[\w:-]*(?:\s|$))/.test(text);
 
 /** The user's words in the language they are sent in (`to`: unset when they were in it already);
  * undefined when it failed or was cancelled: then it isn't sent. `ready`: it waits for this too (a

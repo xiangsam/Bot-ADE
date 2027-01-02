@@ -6,9 +6,9 @@ import { core } from "../lib/core";
 import { tr } from "../lib/i18n";
 import { openSettings } from "../store";
 import {
-  type TranslateEngine, cancelOut, errorText, LANGUAGES, languageLabel, loadTranslate, outFailure, readLanguage, setTranslate, setTranslateKey, translateKeys, translateSettings, translatingOut, waitsForFiles, writeLanguage,
+  type TranslateEngine, cancelOut, errorText, LANGUAGES, languageLabel, loadTranslate, outFailure, readLanguage, sendsTranslated, setSendsTranslated, setTranslate, setTranslateKey, translateKeys, translateSettings, translatingOut, waitsForFiles, writeLanguage,
 } from "../translate";
-import { Button } from "../ui/Button";
+import { Button, IconButton } from "../ui/Button";
 import { Group, PaneHeader, Row } from "../ui/Form";
 import { Icon } from "../ui/Icon";
 import { PickDown, type PickItem } from "../ui/PickMenu";
@@ -146,14 +146,9 @@ export function TranslationPane() {
           </Row>
         </Group>
         <Group title={tr("Sending")}>
-          <Row label={tr("Translate my messages")} help={tr("Before they go. Your chat keeps your own words, and shows what was sent when you ask. Commands go as typed.")} last={!conf().autoSend}>
-            <Toggle checked={!!conf().autoSend} onChange={(e) => setTranslate({ autoSend: e.checked || undefined })} accessibilityLabel={tr("Translate my messages")} />
+          <Row label={tr("Send in")} help={tr("Turn it on in a chat, with the translate button under its message field: that chat's messages are then translated before they go. Your own words stay in the chat. Commands go as typed.")} last>
+            <PickDown flush label={languageLabel(writeLanguage())} a11y={`${tr("Send in")}: ${languageLabel(writeLanguage())}`} items={() => pickLanguage(writeLanguage(), (write) => setTranslate({ write }))} />
           </Row>
-          <If when={conf().autoSend}>
-            <Row label={tr("Send in")} last>
-              <PickDown flush label={languageLabel(writeLanguage())} a11y={`${tr("Send in")}: ${languageLabel(writeLanguage())}`} items={() => pickLanguage(writeLanguage(), (write) => setTranslate({ write }))} />
-            </Row>
-          </If>
         </Group>
       </If>
     </>
@@ -188,22 +183,28 @@ export function SendingNote(props: { id: string; draft: string; onOriginal: () =
   );
 }
 
-/** In a composer's footer while messages are translated: the language they go in, and off. */
-export function SendsIn(props: { short?: boolean }) {
+/** In a composer's footer: whether this session's messages are translated before they go. Off, one
+ * press turns it on; on, the language they go in, and off again. */
+export function SendsIn(props: { id: string; short?: boolean }) {
   return (
-    <If when={translateSettings().engine && translateSettings().autoSend}>
-      <PickDown
-        icon="translate"
-        label={props.short ? "" : languageLabel(writeLanguage())}
-        a11y={`Sends in ${languageLabel(writeLanguage())}. Change`}
-        tooltip={`Your messages are sent in ${languageLabel(writeLanguage())}`}
-        items={() => [
-          { label: "Send messages in", disabled: true },
-          ...LANGUAGES.map((l) => ({ label: l.label, checked: l.id === writeLanguage(), onSelect: () => setTranslate({ write: l.id }) })),
-          { type: "separator" as const },
-          { label: "Stop Translating My Messages", onSelect: () => setTranslate({ autoSend: undefined }) },
-        ]}
-      />
+    <If when={translateSettings().engine}>
+      <If
+        when={sendsTranslated(props.id)}
+        else={<IconButton icon="translate" label="Translate My Messages" size="small" tone="muted" onPress={() => setSendsTranslated(props.id, true)} />}
+      >
+        <PickDown
+          icon="translate"
+          label={props.short ? "" : languageLabel(writeLanguage())}
+          a11y={`Sends in ${languageLabel(writeLanguage())}. Change`}
+          tooltip={`Your messages in this chat are sent in ${languageLabel(writeLanguage())}`}
+          items={() => [
+            { label: "Send messages in", disabled: true },
+            ...LANGUAGES.map((l) => ({ label: l.label, checked: l.id === writeLanguage(), onSelect: () => setTranslate({ write: l.id }) })),
+            { type: "separator" as const },
+            { label: "Stop Translating My Messages", onSelect: () => setSendsTranslated(props.id, false) },
+          ]}
+        />
+      </If>
     </If>
   );
 }

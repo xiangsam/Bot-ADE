@@ -669,7 +669,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     if (!task) return void toast("Say what the swarm should do: /swarm <task>", "info");
     if (busy()) return void toast("Wait until this turn ends, then start the swarm.", "info");
     let words = task, sentIn: string | undefined;
-    if (!original && translatesOut(task)) {
+    if (!original && translatesOut(id, task)) {
       const said = await translateOut(id, task, () => attachmentsOf(id).every((f) => f.path), typed);
       const now = agentById(id);
       if (!said || draftOf(id).trim() !== typed || !now) return;
@@ -690,7 +690,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     setDraft(id, now ? `${typed}\n${now}` : typed);
     restoreAttachments(id, sent);
   };
-  /** `original`: as typed, whatever Settings ▸ Translation says (its translation failed). */
+  /** `original`: as typed, though this session's messages are translated (this one's translation failed). */
   const send = async (original = false) => {
     if (!canSend()) return;
     // The composer stays mounted across agents: a failed send goes back to the agent it was for.
@@ -704,7 +704,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
     const title = agentById(id)?.title || "the agent";
     let words = typed;
     let sentIn: string | undefined;
-    if (!original && props.agent.provider !== "shell" && translatesOut(typed)) {
+    if (!original && props.agent.provider !== "shell" && translatesOut(id, typed)) {
       // It waits in the field, locked, until its translation is here; one that fails stays there.
       const said = await translateOut(id, typed, () => attachmentsOf(id).every((f) => f.path));
       // (Cancelled, failed, or the draft was taken away meanwhile: nothing to send.)
@@ -1171,9 +1171,9 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
             items={() => offlineInert(offline(), modeMenu(props.agent))}
           />
         </If>
-        {/* What it is sent in, while messages are translated. */}
+        {/* Whether this session's messages are translated before they go, and into what. */}
         <If when={props.agent.provider !== "shell"}>
-          <SendsIn short={narrow()} />
+          <SendsIn id={props.agent.id} short={narrow()} />
         </If>
         {/* Hand it over to Shepherd ("托管"), or see that it is: writing to it takes it back. */}
         <If when={!props.agent.role && props.agent.provider !== "shell" && !tiny()}>

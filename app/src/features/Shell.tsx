@@ -14,7 +14,7 @@ import { modelItems, modelPickLabel } from "./ModelPicker";
 import { gitStep } from "./Git";
 import { isShortcutsOpen, setShortcutsOpen } from "./Shortcuts";
 import { AttachmentChips } from "./Composer";
-import { cancelOut, clearOut, noteSent, translateOut, translatesOut, translatingOut } from "../translate";
+import { cancelOut, clearOut, noteSent, sendsTranslated, setSendsTranslated, translateOut, translatesOut, translatingOut } from "../translate";
 import { SendingNote, SendsIn } from "./Translation";
 import { isLargePaste, pasteFileName, pasteLabel } from "../lib/paste";
 import { steady,
@@ -232,6 +232,7 @@ export function EmptyState() {
       };
     };
     const pressed = choices();
+    const sendsOut = sendsTranslated(NEW_DRAFT);
     // (A terminal takes no message: what is typed isn't on its way.)
     const theirs = pressed.sent.map((f) => f.key);
     const settle = provider() === "shell" ? () => true : startGoes(typedText, theirs);
@@ -246,7 +247,7 @@ export function EmptyState() {
       // Its message stays in the field until its translation is here; one that fails starts nothing.
       // First of all: the files and choices below are then taken as they show when it goes.
       const lostFiles = failedAttachments(NEW_DRAFT);
-      const said: { text: string; to?: string } | undefined = shell || original || !translatesOut(prompt) ? { text: prompt } : await translateOut(NEW_DRAFT, prompt, () => !same() || !uploading(), typedText);
+      const said: { text: string; to?: string } | undefined = shell || original || !translatesOut(NEW_DRAFT, prompt) ? { text: prompt } : await translateOut(NEW_DRAFT, prompt, () => !same() || !uploading(), typedText);
       if (!said) return;
       if (swarm && !swarmsOn(same() ? machine() : pressed.p.machine)) return void toast(noSwarmsText(same() ? machine() : pressed.p.machine), "info");
       if (same() && failedAttachments(NEW_DRAFT) !== lostFiles) {
@@ -271,6 +272,12 @@ export function EmptyState() {
       settled = true;
       still = settle(!!a, went);
       if (a) at_?.started?.(a.id, first.text), startPlaceUsed(opener);
+      // What it was started with goes on in its chat, and the next new agent starts with it off. (Turned off
+      // meanwhile, it stays off.)
+      if (a && !shell && sendsOut && (!same() || sendsTranslated(NEW_DRAFT))) {
+        setSendsTranslated(a.id, true);
+        if (same()) setSendsTranslated(NEW_DRAFT, false);
+      }
       if (a && said.to) noteSent(a.id, said.text, prompt, said.to, at);
       // Gone to another agent while it started: they stay there.
       if (a && !selectedAgentId() && !archShown() && !again() && !elsewhere()) select(a.id);
@@ -437,7 +444,7 @@ export function EmptyState() {
               <PickDown icon="bars" label={effortText()} a11y={`Effort: ${effortText() || "Default"}. Change`} tooltip={effortText() ? undefined : "Effort: Default"} items={effortItems} />
             </If>
             <If when={provider() !== "shell"}>
-              <SendsIn short={footerWidth() < 680} />
+              <SendsIn id={NEW_DRAFT} short={footerWidth() < 680} />
             </If>
             <View class="min-w-0 flex-1" />
             {/* Never squeezed: the pull-downs truncate first. */}

@@ -110,6 +110,47 @@ test("a new agent's first message goes translated", async () => {
   expect(readout(app, "create")).toEqual(["English: 加个深色模式"]);
 });
 
+test("each session has its own switch: off at first, on in the one it is pressed in, and off again", async () => {
+  const app = await start("Do engine");
+  await inChat(app);
+  await say(app, "先不翻译");
+  await app.waitUntil(() => readout(app, "sends").length === 1);
+  expect([readout(app, "sends"), readout(app, "asks")]).toEqual([["先不翻译"], []]);
+  await app.press("label:Translate My Messages");
+  await app.waitFor("label:Sends in English. Change");
+  expect(readout(app, "saved").sessions).toEqual(["a1"]);
+  await say(app, "修一下登录");
+  await app.waitUntil(() => [...readout(app, "sends"), ...readout(app, "asks")].length >= 2);
+  // Another one's, here on another machine, go as typed.
+  await app.press("Do other");
+  await app.waitFor("label:Translate My Messages");
+  await say(app, "也不翻译");
+  await app.waitUntil(() => readout(app, "sends").includes("也不翻译") || readout(app, "to").includes("buildbox:b1"));
+  expect(readout(app, "asks")).toEqual(["send English: 修一下登录"]);
+  await app.press("Do login");
+  await app.waitFor("label:Sends in English. Change");
+  await app.press("label:Sends in English. Change");
+  await app.press("text:Stop Translating My Messages");
+  await app.waitFor("label:Translate My Messages");
+  expect(readout(app, "saved").sessions).toEqual([]);
+});
+
+test("a new agent keeps the choice it was started with; the next one starts with it off", async () => {
+  const app = await start("Do engine");
+  await app.press("Do new");
+  await app.waitFor("text:What should we work on?");
+  await app.press("label:Translate My Messages");
+  await app.type("First message for Claude Code", "加个深色模式");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => readout(app, "create").length === 1);
+  expect(readout(app, "create")).toEqual(["English: 加个深色模式"]);
+  await app.waitUntil(() => readout(app, "saved").sessions?.length === 1);
+  await app.waitFor("label:Sends in English. Change");
+  await app.press("Do new");
+  await app.waitFor("text:What should we work on?");
+  await app.waitFor("label:Translate My Messages");
+});
+
 test("another request opened while the first is translated or starts: each keeps its own place, text and files", async () => {
   for (const when of ["translating", "starting"]) {
     const app = await start(when === "translating" ? "Do sending" : "Do new app");

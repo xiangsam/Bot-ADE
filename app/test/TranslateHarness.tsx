@@ -109,7 +109,8 @@ Promise.all([import("../src/store"), import("../src/translate"), import("../src/
             <Control label="Do slow start" run={() => void ((state as any).slowCreate = 1200)} />
             <Control label="Do inbox" run={() => (play.bot(), emit("agents", { agents: (state.agents = state.agents.map((a) => (a.id === "bot" ? { ...a, thread: { kind: "general" } } : a))), full: true }), play.round(), setTimeout(() => store.select("bot"), 50))} />
             <Control label="Do engine" run={() => on({})} />
-            <Control label="Do sending" run={() => on({ autoSend: true })} />
+            <Control label="Do sending" run={() => (on({}), ["a1", "bot", store.NEW_DRAFT].forEach((id) => translate.setSendsTranslated(id, true)))} />
+            <Control label="Do other" run={() => (store.closeSettings(), store.select("buildbox:b1"))} />
             <Control label="Do reading" run={() => on({ autoRead: now - 3600_000 })} />
             <Control label="Do engine up" run={() => void (up = true)} />
             <Control label="Do go back" run={() => void store.rewindTo("a1", store.chatOf("a1").filter((it) => it.kind === "user").at(-1)!.id)} />
