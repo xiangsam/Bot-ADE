@@ -109,6 +109,9 @@ test("what an installed app keeps open for itself isn't offered; Docker's, Pytho
     "/opt/homebrew/Cellar/python@3.13/3.13.1/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python",
     "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python",
     "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
+    "/opt/miniconda3/python.app/Contents/MacOS/python",
+    "/Users/me/shop/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
+    "/Users/me/Library/Developer/Xcode/DerivedData/Shop-abc/Build/Products/Debug/Shop.app/Contents/MacOS/Shop",
   ]) assert.equal(isAppProgram(x), false, x);
   const app = true as const;
   const all = [

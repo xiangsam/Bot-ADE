@@ -47,9 +47,10 @@ export function parseLsof(text: string): { pid: number; command: string; names: 
   return out;
 }
 
-/** Whether a program is an app's own (WeChat, or a helper inside one), by its path. Python on a Mac is a
- * `Python.app` too, and Xcode brings command line tools: those run what someone started. */
-export const isAppProgram = (path: string) => /\.app\/Contents\/(?!Developer\/)/.test(path) && !/\/Python\.app\/Contents\/MacOS\/[^/]+$/.test(path);
+/** Whether a program is an installed app's own (WeChat, or a helper inside one), by its path. Python on a Mac
+ * is a `Python.app` too, and Xcode brings command line tools: those run what someone started. So does an app
+ * still being made (Electron's in node_modules, Xcode's build folder). */
+export const isAppProgram = (path: string) => /\.app\/Contents\/(?!Developer\/)/.test(path) && !/\/Python\.app\/Contents\/MacOS\/[^/]+$|\/(?:node_modules|DerivedData)\//i.test(path);
 
 /** `ps -o pid=,comm=`: each program's whole path. */
 export function parsePs(text: string): Map<number, string> {
