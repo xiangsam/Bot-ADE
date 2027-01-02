@@ -211,6 +211,25 @@ test("a start that fails: its words come back with how they go, wherever they co
   await ask.waitFor(ON);
 });
 
+test("words typed while an agent starts keep the switch they are typed under", async () => {
+  const app = await start("Do engine");
+  await app.press("Do new app");
+  await app.waitFor("text:What should we work on?");
+  await app.press("label:Translate My Messages");
+  await app.type("First message for Claude Code", "第一个");
+  await app.press("Do slow start");
+  await app.press("label:Start Claude Code");
+  await app.waitFor("text:Translating to English…");
+  await app.waitUntil(() => !app.texts().includes("Translating to English…"), { timeout: 6000 });
+  await app.press("Do new app");
+  await app.type("First message for Claude Code", "第二个");
+  await app.waitUntil(() => readout(app, "saved").sessions?.length === 1, { timeout: 6000 });
+  await app.waitUntil(() => app.texts().includes("starting: false"));
+  await app.press("Do new");
+  await app.waitFor("label:Sends in English. Change");
+  expect(readout(app, "field")[0]).toContain("第二个");
+});
+
 test("a request's own switch: turned on and off there, the first message still goes translated", async () => {
   const OFF = "label:Translate My Messages", ON = "label:Sends in English. Change";
   const app = await start("Do engine");

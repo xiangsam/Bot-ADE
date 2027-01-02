@@ -1126,12 +1126,14 @@ let going: Going | undefined;
 /** Whether the words in the start screen's field go translated: it goes where they go. */
 const fieldSends = () => untracked(() => sendsTranslated(NEW_DRAFT));
 const setFieldSends = (on: boolean) => setSendsTranslated(NEW_DRAFT, on);
-/** The field's choice goes along with the message that was in it. (Changed on a screen opened since: that one's.) */
+/** The field's choice goes along with the message that was in it, and stays for words typed there since. (Changed on
+ * a screen opened since: that one's.) */
 function choiceGoes(mine: Going) {
   const now = fieldSends();
   if (mine.at !== untracked(startFocus) && now !== mine.sends) return;
   mine.sends = now;
-  setFieldSends(false);
+  const text = untracked(emptyDraft).trim();
+  if (!(text.startsWith(mine.text) ? text.slice(mine.text.length).trim() : text)) setFieldSends(false);
 }
 /** The start screen's message goes, with `files`. What it returns is told how it went, with the files the
  * caller took out of the field itself, and says whether the field still is that message's. `made`: the agent
