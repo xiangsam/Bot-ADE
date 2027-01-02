@@ -1193,7 +1193,7 @@ export function Composer(props: { agent: Agent; dimmed?: boolean }) {
         {/* Whether this session's messages are translated before they go, and into what. Never cut off: while it is
             on, this is where it says so and is turned off. */}
         <If when={props.agent.provider !== "shell"}>
-          <SendsIn id={props.agent.id} short={narrow()} onChange={() => input?.focus()} />
+          <SendsIn id={props.agent.id} draft={draft()} short={narrow()} onChange={() => input?.focus()} />
         </If>
         <If when={props.agent.usage}>
           <View class="shrink-0">

@@ -54,6 +54,10 @@ core.call = (async (m: string, p: any = {}) => {
     const text = /^(继续|接着做|Continue)$/.test(p.text) ? "Continue" : `${p.to}: ${p.text}`;
     return { text };
   }
+  if (m === "agents.create" && down) {
+    await new Promise((r) => setTimeout(r, (state as any).slowCreate ?? 200));
+    throw new Error("No answer.");
+  }
   if (m === "agents.send" && down) {
     await new Promise((r) => setTimeout(r, 200));
     throw new Error("No answer.");
@@ -99,6 +103,7 @@ Promise.all([import("../src/store"), import("../src/translate"), import("../src/
             <Text class="text-[1px] opacity-0">{`made: ${JSON.stringify(calls().filter((c) => c.m === "agents.create").map((c) => [c.p.cwd, c.p.prompt, c.p.files ?? []]))}`}</Text>
             <Text class="text-[1px] opacity-0">{`field: ${JSON.stringify([store.emptyDraft(), store.attachmentsOf(store.NEW_DRAFT).map((f) => f.name)])}`}</Text>
             <Text class="text-[1px] opacity-0">{`took: ${took()}`}</Text>
+            <Text class="text-[1px] opacity-0">{`starting: ${store.startingNew()}`}</Text>
             <Text class="text-[1px] opacity-0">{`draft: ${store.draftOf("a1")}`}</Text>
             <Text class="text-[1px] opacity-0">{`saved: ${JSON.stringify(store.settings().translate ?? null)}`}</Text>
             <Control label="Do login" run={() => (store.closeSettings(), store.select("a1"))} />

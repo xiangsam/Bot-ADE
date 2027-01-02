@@ -1,7 +1,7 @@
 // The app's state. Signals stay private; screens read and change them through these functions.
 import type { Kept } from "./lib/kept";
 import { askNote } from "./lib/asks";
-import { loadTranslate, originalOf, setSendsTranslated, type TranslateSettings } from "./translate";
+import { loadTranslate, originalOf, sendsTranslated, setSendsTranslated, type TranslateSettings } from "./translate";
 import { batch, Clipboard, computed, effect, LayoutAnimation, openUrl, signal, untracked } from "nsh";
 import { Application, windowState } from "nsh/desktop";
 import { readFile } from "fs/promises";
@@ -1111,29 +1111,50 @@ export const startPlace = () => startPlaceSig();
 export const startPlaceUsed = (used: StartPlace | null) =>
   startPlaceSig.update((p) => (p && p === used ? { path: p.path, machine: p.machine, scratch: p.scratch } : p));
 
-/** A request ADE wrote on the start screen for one place, and the draft and files it set aside. */
-const startAskSig = signal<{ text: string; had: string } | null>(null);
+/** A request ADE wrote on the start screen for one place, and the draft and files it set aside (`sends`: whether
+ * that draft goes translated). */
+const startAskSig = signal<{ text: string; had: string; sends: boolean } | null>(null);
 /** The request waits there as it was written or changed: nothing has run yet. */
 export const startAsk = () => startAskSig();
 const ASIDE = "__aside__";
 const joined = (...parts: string[]) => parts.map((x) => x.trim()).filter(Boolean).join("\n");
 /** A message on its way to its new agent, with its files. `left` once another request or page took the
- * field from it; `taken`: its files, out of the field since. */
-type Going = { text: string; files: readonly number[]; left?: true; taken: Attachment[] };
+ * field from it; `taken`: its files, out of the field since. `sends`: whether its chat's messages go translated,
+ * as it showed when it went or when it left the field; `at`: the screen it was sent from. */
+type Going = { text: string; files: readonly number[]; left?: true; taken: Attachment[]; sends: boolean; at: number };
 let going: Going | undefined;
+/** Whether the words in the start screen's field go translated: it goes where they go. */
+const fieldSends = () => untracked(() => sendsTranslated(NEW_DRAFT));
+const setFieldSends = (on: boolean) => setSendsTranslated(NEW_DRAFT, on);
+/** The field's choice goes along with the message that was in it. (Changed on a screen opened since: that one's.) */
+function choiceGoes(mine: Going) {
+  const now = fieldSends();
+  if (mine.at !== untracked(startFocus) && now !== mine.sends) return;
+  mine.sends = now;
+  setFieldSends(false);
+}
 /** The start screen's message goes, with `files`. What it returns is told how it went, with the files the
- * caller took out of the field itself, and says whether the field still is that message's. */
-export function startGoes(text: string, files: readonly number[]): (started: boolean, went?: readonly Attachment[]) => boolean {
-  const mine: Going = (going = { text, files, taken: [] });
-  return (started, went = []) => {
+ * caller took out of the field itself, and says whether the field still is that message's. `made`: the agent
+ * that started, whose messages go on as this one's choice has them. */
+export function startGoes(text: string, files: readonly number[]): (made?: string, went?: readonly Attachment[]) => boolean {
+  const mine: Going = (going = { text, files, taken: [], sends: fieldSends(), at: untracked(startFocus) });
+  return (made, went = []) => {
+    const started = made !== undefined;
     if (going === mine) going = undefined;
+    if (started) {
+      if (!mine.left) choiceGoes(mine);
+      if (mine.sends) setSendsTranslated(made, true);
+    }
     // Not started: all of it comes back, behind what the field was given to meanwhile.
     if (!started) {
       const back = [...mine.taken, ...went];
       const aside = !!mine.left && !!untracked(startAskSig);
       if (back.length) restoreAttachments(aside ? ASIDE : NEW_DRAFT, back);
-      if (aside) startAskSig.update((a) => a && { ...a, had: joined(a.had, text) });
-      else if (mine.left) emptyDraft.set(joined(untracked(emptyDraft), text));
+      if (aside) startAskSig.update((a) => a && { ...a, had: joined(a.had, text), sends: a.sends || mine.sends });
+      else if (mine.left) {
+        emptyDraft.set(joined(untracked(emptyDraft), text));
+        if (mine.sends) setFieldSends(true);
+      }
     }
     return !mine.left;
   };
@@ -1143,6 +1164,7 @@ function fieldText(): string {
   const now = untracked(emptyDraft).trim();
   if (!going || going.left) return now;
   going.left = true;
+  choiceGoes(going);
   // (Typed on after it: that stays.)
   return now.startsWith(going.text) ? now.slice(going.text.length).trim() : now;
 }
@@ -1158,8 +1180,10 @@ export function dropStartAsk() {
   const ask = untracked(startAskSig);
   if (!ask) return;
   const now = fieldText();
+  const theirs = now === ask.text.trim() ? "" : now;
   startAskSig.set(null);
-  emptyDraft.set(joined(ask.had, now === ask.text.trim() ? "" : now));
+  emptyDraft.set(joined(ask.had, theirs));
+  setFieldSends(ask.sends || (!!theirs && fieldSends()));
   backFromAside();
 }
 /** Its agent started with it: the draft from before is back, with what was typed since. */
@@ -1168,6 +1192,7 @@ export function startAskSent() {
   if (!ask) return;
   startAskSig.set(null);
   emptyDraft.set(joined(ask.had, untracked(emptyDraft)));
+  if (ask.sends) setFieldSends(true);
   backFromAside();
 }
 
@@ -1190,13 +1215,13 @@ export function goBack() {
  * work. Nothing runs until its first message. */
 export function startNewAgent(place?: StartPlace, ask?: string) {
   dropStartAsk();
-  // (One that is starting took its choice along: this screen's messages go as typed until it is turned on here.)
-  if (untracked(startingNew)) setSendsTranslated(NEW_DRAFT, false);
   const arch = untracked(archSig) ?? undefined, agent = untracked(selectedId) ?? undefined;
   // (New Agent again while here: Back still goes where it did.)
   if (arch || agent) cameFromSig.set({ arch, agent });
   if (ask) {
-    startAskSig.set({ text: ask, had: fieldText() });
+    const had = fieldText();
+    startAskSig.set({ text: ask, had, sends: fieldSends() });
+    setFieldSends(false);
     const files = untracked(() => attachmentsOf(NEW_DRAFT));
     // (Those on their way with a message are that message's.)
     const theirs = files.filter((f) => going?.files.includes(f.key));

@@ -181,6 +181,75 @@ test("a new agent's choice is the one showing when it has started; another scree
   expect(readout(two, "create")).toEqual(["English: My draft"]);
 });
 
+test("a start that fails: its words come back with how they go, wherever they come back to", async () => {
+  const OFF = "label:Translate My Messages", ON = "label:Sends in English. Change";
+  const begin = async (then?: string) => {
+    const app = await start("Do engine");
+    await app.press("Do new app");
+    await app.waitFor("text:What should we work on?");
+    await app.press(OFF);
+    await app.type("First message for Claude Code", "第一个");
+    await app.press("Do slow start");
+    await app.press("Do fail");
+    await app.press("label:Start Claude Code");
+    await app.wait(100);
+    if (then) await app.press(then);
+    return app;
+  };
+  const done = (app: App) => app.waitUntil(() => app.texts().includes("starting: false"), { timeout: 6000 });
+  // New Agent again meanwhile: the field is still that message's.
+  const again = await begin("Do new app");
+  await done(again);
+  expect([readout(again, "field")[0], again.count(ON)]).toEqual(["第一个", 1]);
+  // A request meanwhile: it goes as typed, and the words set aside keep their choice.
+  const ask = await begin("Do ask blog");
+  await ask.waitFor(OFF);
+  await done(ask);
+  expect([readout(ask, "field")[0], ask.count(OFF)]).toEqual(["[create] blog map", 1]);
+  await ask.press("Do new app");
+  await ask.waitUntil(() => readout(ask, "field")[0] === "第一个");
+  await ask.waitFor(ON);
+});
+
+test("a request's own switch: turned on and off there, the first message still goes translated", async () => {
+  const OFF = "label:Translate My Messages", ON = "label:Sends in English. Change";
+  const app = await start("Do engine");
+  await app.press("Do new app");
+  await app.waitFor("text:What should we work on?");
+  await app.press(OFF);
+  await app.type("First message for Claude Code", "第一个");
+  await app.press("Do hold");
+  await app.press("label:Start Claude Code");
+  await app.waitFor("text:Translating to English…");
+  await app.press("Do ask blog");
+  await app.waitFor(OFF);
+  await app.press(OFF);
+  await app.press(ON);
+  await app.press("text:Stop Translating My Messages");
+  await app.waitFor(OFF);
+  await app.press("Do let go");
+  await app.waitUntil(() => readout(app, "create").length === 1, { timeout: 6000 });
+  expect(readout(app, "create")).toEqual(["English: 第一个"]);
+  await app.waitUntil(() => readout(app, "saved").sessions?.length === 1);
+  expect(app.count(OFF)).toBe(1);
+});
+
+test("one sent as typed that failed isn't told from the translated one that follows", async () => {
+  const app = await start("Do engine");
+  await inChat(app);
+  await app.press("Do fail");
+  await say(app, "Continue");
+  await app.waitFor("text:Not sent");
+  await app.press("Do fail");
+  await app.press("Do clear");
+  await app.press("label:Translate My Messages");
+  await say(app, "继续");
+  await app.waitUntil(() => readout(app, "sends").length === 1, { timeout: 6000 });
+  await app.wait(700);
+  expect(app.texts()).toContain("继续");
+  expect(app.texts()).not.toContain("Continue");
+});
+
 test("the switch is never cut off: a narrow row with the context meter, off and on", async () => {
   for (const width of [380, 420, 480, 560]) {
     const app = await start("Do engine");

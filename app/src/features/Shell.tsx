@@ -14,7 +14,7 @@ import { modelItems, modelPickLabel } from "./ModelPicker";
 import { gitStep } from "./Git";
 import { isShortcutsOpen, setShortcutsOpen } from "./Shortcuts";
 import { AttachmentChips } from "./Composer";
-import { cancelOut, clearOut, noteSent, sendsTranslated, setSendsTranslated, translateOut, translatesOut, translatingOut } from "../translate";
+import { cancelOut, clearOut, noteSent, translateOut, translatesOut, translatingOut } from "../translate";
 import { SendingNote, SendsIn } from "./Translation";
 import { isLargePaste, pasteFileName, pasteLabel } from "../lib/paste";
 import { steady,
@@ -232,7 +232,6 @@ export function EmptyState() {
       };
     };
     const pressed = choices();
-    const sendsOut = sendsTranslated(NEW_DRAFT);
     // (A terminal takes no message: what is typed isn't on its way.)
     const theirs = pressed.sent.map((f) => f.key);
     const settle = provider() === "shell" ? () => true : startGoes(typedText, theirs);
@@ -270,14 +269,8 @@ export function EmptyState() {
       const extra = { images: first.images.length ? first.images : undefined, files: there.filter((f) => !f.image && f.path).map((f) => f.path!) };
       const a = swarm ? await createSwarm({ ...p, ...extra }, first.text, JSON.stringify([p, prompt, sent.map((f) => f.path)])) : await createAgent({ ...p, prompt: shell ? undefined : first.text || undefined, images: first.images.length ? first.images : undefined, files: there.filter((f) => !f.image && f.path).map((f) => f.path!) }, { select: false });
       settled = true;
-      still = settle(!!a, went);
+      still = settle(a?.id, went);
       if (a) at_?.started?.(a.id, first.text), startPlaceUsed(opener);
-      // Its chat goes on with the choice as it shows now, and the next new agent starts with it off. (Another
-      // screen opened meanwhile has its own: see startNewAgent.)
-      if (a && !shell) {
-        if (same() ? sendsTranslated(NEW_DRAFT) : sendsOut) setSendsTranslated(a.id, true);
-        if (same()) setSendsTranslated(NEW_DRAFT, false);
-      }
       if (a && said.to) noteSent(a.id, said.text, prompt, said.to, at);
       // Gone to another agent while it started: they stay there.
       if (a && !selectedAgentId() && !archShown() && !again() && !elsewhere()) select(a.id);
@@ -287,9 +280,7 @@ export function EmptyState() {
       if (a && !shell && still) startAskSent();
       if (a && swarm) again() || setNewAsSwarm(false);
     } finally {
-      if (!settled) settle(false, went);
-      // (Not started: its words are in the field again, and so is how they go.)
-      if (!settled && sendsOut && !same()) setSendsTranslated(NEW_DRAFT, true);
+      if (!settled) settle(undefined, went);
       busy.set(false);
     }
   };
@@ -449,7 +440,7 @@ export function EmptyState() {
             {/* Never squeezed: the pull-downs truncate first. */}
             <View class="shrink-0 flex-row items-center gap-1">
             <If when={provider() !== "shell"}>
-              <SendsIn id={NEW_DRAFT} short={footerWidth() < 680} onChange={() => field?.focus()} />
+              <SendsIn id={NEW_DRAFT} draft={text()} short={footerWidth() < 680} onChange={() => field?.focus()} />
             </If>
             <If when={canSwarm() || cannot()}>
               <IconButton

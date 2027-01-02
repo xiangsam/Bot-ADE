@@ -189,12 +189,12 @@ export function SendingNote(props: { id: string; draft: string; onOriginal: () =
 
 /** In a composer's footer: whether this session's messages are translated before they go. Off, one
  * press turns it on; on, the language they go in, and off again. */
-export function SendsIn(props: { id: string; short?: boolean; onChange: () => void }) {
+export function SendsIn(props: { id: string; draft: string; short?: boolean; onChange: () => void }) {
   // (The button and the menu take each other's place, and the keys would go with the one that left: back to the field.)
   const turn = (on: boolean) => {
     setSendsTranslated(props.id, on);
-    // One on its way translated stays in the field instead.
-    if (!on) cancelOut(props.id);
+    // The field's message on its way translated stays there instead. (New Agent: not one another screen sent.)
+    if (!on) cancelOut(props.id, props.draft);
     const back = props.onChange;
     setTimeout(back, 0);
   };

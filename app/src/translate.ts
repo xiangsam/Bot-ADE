@@ -5,7 +5,7 @@ import { signal, untracked } from "nsh";
 import { core } from "./lib/core";
 import { language, tr } from "./lib/i18n";
 import { isBoardItem } from "./lib/swarms";
-import { bindSent, sentBody, type Sent } from "./lib/sent";
+import { bindSent, sentBody, type Said, type Sent } from "./lib/sent";
 import { chatHeld, chatOf, earlierCount, isRemote, agentById, laterCount, NEW_DRAFT, openSettings, pendingSendsOf, queuedOf, setSetting, settings, toast } from "./store";
 
 export type TranslateEngine = "openrouter" | "server" | "claude";
@@ -93,6 +93,14 @@ export function setTranslateKey(engine: "openrouter" | "server", key: string) {
 }
 
 const NONE: ReadonlyMap<string, Sent> = new Map();
+/** An agent's messages from the user: its rows, those being sent and those that wait. */
+const saidOf = (agent: string): Said[] => [
+  ...chatOf(agent).flatMap((it) => (it.kind === "user" && !isBoardItem(it) ? [{ id: it.id, text: it.text, ms: Date.parse(it.ts ?? ""), images: !!it.images || !!it.imagePaths?.length }] : [])),
+  ...pendingSendsOf(agent).map((p) => ({ id: p.key, text: p.text, ms: p.ms, images: p.paths.length > 0 })),
+  ...queuedOf(agent).map((q) => ({ id: q.key, text: q.text, ms: q.ms, images: q.images.length > 0 })),
+];
+/** Another machine's clock may be off. */
+const slackOf = (agent: string) => (isRemote(untracked(() => agentById(agent))) ? 90_000 : 3000);
 const bound = new Map<string, { from: unknown[]; map: ReadonlyMap<string, Sent> }>();
 /** An agent's translated messages, by the id of the chat row, the queued row or the bubble on its way. */
 function originals(agent: string): ReadonlyMap<string, Sent> {
@@ -104,12 +112,8 @@ function originals(agent: string): ReadonlyMap<string, Sent> {
   const items = chatOf(agent);
   const map = bindSent(
     sent,
-    [
-      ...items.flatMap((it) => (it.kind === "user" && !isBoardItem(it) ? [{ id: it.id, text: it.text, ms: Date.parse(it.ts ?? ""), images: !!it.images || !!it.imagePaths?.length }] : [])),
-      ...pendingSendsOf(agent).map((p) => ({ id: p.key, text: p.text, ms: p.ms, images: p.paths.length > 0 })),
-      ...queuedOf(agent).map((q) => ({ id: q.key, text: q.text, ms: q.ms, images: q.images.length > 0 })),
-    ],
-    isRemote(untracked(() => agentById(agent))) ? 90_000 : 3000,
+    saidOf(agent),
+    slackOf(agent),
     earlierCount(agent) > 0 ? Date.parse(items.find((it) => it.ts)?.ts ?? "") || 0 : 0,
   );
   bound.set(agent, { from, map });
@@ -146,7 +150,10 @@ export function noteSent(agent: string, text: string, original?: string, to = ""
   if (original === undefined && ((!same.length && !untracked(() => sendsTranslated(agent))) || /^\s*[/!]/.test(text))) return void typedLately.push({ agent, at, text });
   changes++;
   const one = { agent, at, text, original: original ?? "", to };
-  const plain = typedLately.filter((x) => x.agent === agent && sentBody(x.text) === words).map((x) => ({ ...x, original: "", to: "" }));
+  // (Only those that got there: one that failed, or was taken out of the queue, has no message to be told from.)
+  const typed = typedLately.filter((x) => x.agent === agent && sentBody(x.text) === words && !failed.some((p) => Math.abs(p.ms - x.at) < 2000)).map((x) => ({ ...x, original: "", to: "" }));
+  const there = whole && typed.length ? new Set(untracked(() => bindSent(typed, saidOf(agent).filter((m) => !failed.some((p) => p.key === m.id)), slackOf(agent))).values()) : undefined;
+  const plain = there ? typed.filter((x) => there.has(x)) : typed;
   typedLately = typedLately.filter((x) => !(x.agent === agent && sentBody(x.text) === words));
   sentSig.update((m) => ({ ...m, [agent]: [...held.filter((x) => !lost.includes(x)), ...plain, one] }));
   for (const x of plain) void core.call("translate.sent", x).catch(() => {});
@@ -279,8 +286,11 @@ export const outFailure = (id: string, draft: string) => {
   return o?.failed && o.text === draft.trim() ? o : undefined;
 };
 export const clearOut = (id: string) => out(id, undefined);
-/** The message stays in the field, not sent. */
-export const cancelOut = (id: string) => untracked(outgoing)[id]?.cancel?.();
+/** The message stays in the field, not sent. `draft`: only when it is this one. */
+export const cancelOut = (id: string, draft?: string) => {
+  const o = untracked(outgoing)[id];
+  if (o && (draft === undefined || o.text === draft.trim())) o.cancel?.();
+};
 /** Whether this message is translated before it goes: not a command or a shell line ("/tmp/a is
  * broken" is neither). */
 export const translatesOut = (id: string, text: string) => !!conf().engine && sendsTranslated(id) && !!text.trim() && !/^\s*(?:!|\/[\w:-]*(?:\s|$))/.test(text);
